@@ -110,6 +110,7 @@ function TombalaChip3D({ x, y, color, number, shouldDrop }) {
 export function TombalaCard3D({
   cardMatrix,
   cardColor = 'red',
+  extraCardColors = [],
   markedNumbers = [],
   drawnNumbers = [],
   completedRows = [],
@@ -243,6 +244,24 @@ export function TombalaCard3D({
 
   return (
     <group ref={cardGroupRef} position={position} rotation={rotation}>
+      {/* 2 veya 3 kartla oynarken altından hafifçe görünen gerçek 3D kart destesi */}
+      {extraCardColors.slice(0, 2).map((colKey, idx) => {
+        const backPalette = CARD_COLORS[colKey] || CARD_COLORS.blue
+        const dir = idx === 0 ? 1 : -1
+        return (
+          <mesh
+            key={`stack-card-${idx}`}
+            position={[dir * 0.14 * (idx + 1), -0.09 * (idx + 1), -thickness * (idx + 1.15)]}
+            rotation={[0, 0, dir * -0.032 * (idx + 1)]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[width, height, thickness * 0.85]} />
+            <meshStandardMaterial color={backPalette.primary} roughness={0.68} metalness={0.04} />
+          </mesh>
+        )
+      })}
+
       {/* Ana Karton Gövde */}
       <mesh castShadow receiveShadow material={boxMaterials}>
         <boxGeometry args={[width, height, thickness]} />

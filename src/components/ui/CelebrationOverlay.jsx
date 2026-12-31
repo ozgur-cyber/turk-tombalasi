@@ -18,7 +18,7 @@ const EVENT_COPY = {
   },
 }
 
-export function CelebrationOverlay({ event, onDismiss, isHost, onNewGame }) {
+export function CelebrationOverlay({ event, onDismiss, isHost, onNewGame, onOpenScoreboard }) {
   if (!event) return null
   const info = EVENT_COPY[event.type] || EVENT_COPY.first_cinko
   const isTombala = event.type === 'tombala'
@@ -49,15 +49,29 @@ export function CelebrationOverlay({ event, onDismiss, isHost, onNewGame }) {
           {info.subtitle}
         </p>
 
-        {isTombala && isHost && (
-          <button
-            type="button"
-            onClick={onNewGame}
-            className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-b from-amber-400 to-amber-600 text-[#221006] font-bold text-sm shadow-md cursor-pointer active:scale-95 transition-transform"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Yeni Tur Başlat (Yeni Kartlar)
-          </button>
+        {isTombala && (
+          <div className="mt-4 space-y-2">
+            {onOpenScoreboard && (
+              <button
+                type="button"
+                onClick={onOpenScoreboard}
+                className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-300/40 text-amber-100 font-bold text-xs sm:text-sm cursor-pointer"
+              >
+                <Trophy className="w-4 h-4 text-amber-300" />
+                Aile Skor Tablosunu Gör
+              </button>
+            )}
+            {isHost && (
+              <button
+                type="button"
+                onClick={onNewGame}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-b from-amber-400 to-amber-600 text-[#221006] font-bold text-sm shadow-md cursor-pointer active:scale-95 transition-transform"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Yeni Tur Başlat (Yeni Kartlar)
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

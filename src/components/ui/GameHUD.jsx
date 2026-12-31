@@ -28,6 +28,15 @@ export function GameHUD({
   players = [],
   hostPresent = true,
   progress,
+  cards = [],
+  cardProgressList = [],
+  activeCardIndex = 0,
+  onSelectCardIndex,
+  onAddCard,
+  onRemoveCard,
+  claimReady = {},
+  scoreCount = 0,
+  onOpenScoreboard,
   sfxEnabled,
   speechEnabled,
   autoMarkEnabled,
@@ -59,9 +68,10 @@ export function GameHUD({
   const gameNotStarted = drawnNumbers.length === 0
   const isFinished = room?.status === 'finished' || remaining === 0
 
-  const canClaim1 = !room?.first_cinko_winner && progress?.hasFirstCinkoReady
-  const canClaim2 = !room?.second_cinko_winner && progress?.hasSecondCinkoReady
-  const canClaimTombala = !room?.tombala_winner && progress?.hasTombalaReady
+  const activeCardColor = cards[activeCardIndex]?.color || player?.card_color || 'red'
+  const canClaim1 = !room?.first_cinko_winner && Boolean(claimReady.first_cinko ?? progress?.hasFirstCinkoReady)
+  const canClaim2 = !room?.second_cinko_winner && Boolean(claimReady.second_cinko ?? progress?.hasSecondCinkoReady)
+  const canClaimTombala = !room?.tombala_winner && Boolean(claimReady.tombala ?? progress?.hasTombalaReady)
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-top safe-bottom">
@@ -94,7 +104,7 @@ export function GameHUD({
             </button>
           </div>
 
-          {/* Sağ Araç Çubuğu: Oto Pul, Ses, Sesli Okuma, Oyuncular, 1-90 Tablo, Çıkış */}
+          {/* Sağ Araç Çubuğu: Oto Pul, Ses, Sesli Okuma, Skor, Oyuncular, 1-90 Tablo, Çıkış */}
           <div className="pointer-events-auto flex items-center gap-1">
             {player?.is_playing && (
               <button
@@ -143,6 +153,25 @@ export function GameHUD({
             >
               {speechEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
               <span className="hidden md:inline">Sesli Okuma</span>
+            </button>
+
+            <button
+              type="button"
+              id="open-scoreboard-btn"
+              onClick={onOpenScoreboard}
+              title="Aile Skor Tablosu"
+              aria-label="Aile skor tablosu"
+              className={`glass-pill relative flex items-center gap-1 p-2 sm:px-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                scoreCount > 0
+                  ? 'text-amber-300 border-amber-400/45 bg-amber-950/55'
+                  : 'text-amber-100 hover:bg-amber-950/70'
+              }`}
+            >
+              <Trophy className="w-4 h-4 text-amber-300" />
+              <span className="hidden sm:inline">Skor</span>
+              {scoreCount > 0 && (
+                <span className="w-2 h-2 rounded-full bg-amber-400 absolute -top-0.5 -right-0.5" />
+              )}
             </button>
 
             <button
@@ -282,8 +311,8 @@ export function GameHUD({
         </div>
       )}
 
-      {/* ALT BÖLGE: Oyuncu Kart İşlemleri + Yönetici Çekiliş Paneli */}
-      <div className="px-3 pb-1 sm:px-5 space-y-2 max-w-2xl w-full mx-auto">
+      {/* ALT BÖLGE: Çoklu Kart Geçişi + Oyuncu Kart İşlemleri + Yönetici Çekiliş Paneli */}
+      <div className="px-3 pb-1 sm:px-5 space-y-1.5 max-w-2xl w-full mx-auto">
         {/* Oyun başlamadan kart seçme, renk değiştirme & karıştırma şeridi */}
         {player?.is_playing && gameNotStarted && (
           <div className="pointer-events-auto flex items-center justify-center gap-2">
@@ -296,7 +325,7 @@ export function GameHUD({
                     aria-label={`${c.label} kart`}
                     onClick={() => onChangeCardColor(c.id)}
                     className={`w-5 h-5 rounded-full border-2 transition-transform cursor-pointer ${
-                      player.card_color === c.id
+                      activeCardColor === c.id
                         ? 'border-amber-200 scale-120'
                         : 'border-white/40 opacity-75 hover:opacity-100'
                     }`}
@@ -326,12 +355,79 @@ export function GameHUD({
           </div>
         )}
 
+        {/* Çoklu Kart (1 / 2 / 3 Kart) Geçiş Şeridi */}
+        {player?.is_playing && (cards.length > 1 || gameNotStarted) && (
+          <div className="pointer-events-auto flex items-center justify-center gap-1.5 flex-wrap">
+            {cards.map((card, idx) => {
+              const pInfo = cardProgressList[idx] || {}
+              const swatch = CARD_COLOR_LIST.find((c) => c.id === card.color)?.swatch || '#c0392b'
+              const isSelected = idx === activeCardIndex
+              const hasMissed = (pInfo.totalMissed || 0) > 0
+              const hasReadyClaim =
+                (!room?.tombala_winner && pInfo.hasTombalaReady) ||
+                (!room?.second_cinko_winner && pInfo.hasSecondCinkoReady) ||
+                (!room?.first_cinko_winner && pInfo.hasFirstCinkoReady)
+
+              return (
+                <button
+                  key={card.id || idx}
+                  type="button"
+                  onClick={() => onSelectCardIndex && onSelectCardIndex(idx)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-amber-400/22 border-amber-300 text-amber-50 shadow-md'
+                      : hasReadyClaim
+                      ? 'bg-red-600/35 border-amber-300/80 text-amber-100 animate-pulse'
+                      : 'glass-pill text-amber-100/75 hover:text-amber-50'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/60 shrink-0"
+                    style={{ backgroundColor: swatch }}
+                  />
+                  <span>Kart {idx + 1}</span>
+                  <span className="text-[10px] text-amber-300/90">
+                    {pInfo.totalMarked || 0}/15
+                  </span>
+                  {hasMissed && !isSelected && (
+                    <span className="px-1 py-0.2 rounded-full bg-amber-400 text-[#231006] text-[9px] font-extrabold">
+                      +{pInfo.totalMissed}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+
+            {gameNotStarted && cards.length < 3 && onAddCard && (
+              <button
+                type="button"
+                id="add-extra-card-btn"
+                onClick={onAddCard}
+                className="px-2.5 py-1 rounded-xl bg-amber-500/18 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 text-[11px] font-bold cursor-pointer"
+              >
+                + Kart Ekle
+              </button>
+            )}
+            {gameNotStarted && cards.length > 1 && onRemoveCard && (
+              <button
+                type="button"
+                onClick={() => onRemoveCard(activeCardIndex)}
+                title="Bu kartı çıkar"
+                className="px-2 py-1 rounded-xl bg-black/35 hover:bg-red-950/60 border border-amber-200/15 text-amber-200/70 hover:text-red-200 text-[11px] font-bold cursor-pointer"
+              >
+                −
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Oyuncu Çinko / Tombala İlan Butonları */}
         {player?.is_playing && !isFinished && (
           <div className="pointer-events-auto flex flex-col items-center gap-1.5">
             <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-amber-100/80">
               <span className="glass-pill px-2.5 py-0.5 rounded-full">
-                Pul: <strong className="text-amber-300">{progress?.totalMarked || 0}</strong>/15
+                {cards.length > 1 ? `Kart ${activeCardIndex + 1} · ` : ''}Pul:{' '}
+                <strong className="text-amber-300">{progress?.totalMarked || 0}</strong>/15
               </span>
               {progress?.totalMissed > 0 ? (
                 <span className="px-2.5 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/45 text-amber-200 font-semibold">

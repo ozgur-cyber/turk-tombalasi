@@ -109,6 +109,7 @@ export function TombalaScene({
   showCard = false,
   cardMatrix = null,
   cardColor = 'red',
+  extraCardColors = [],
   markedNumbers = [],
   completedRows = [],
   drawnNumbers = [],
@@ -182,6 +183,7 @@ export function TombalaScene({
               <TombalaCard3D
                 cardMatrix={cardMatrix}
                 cardColor={cardColor}
+                extraCardColors={extraCardColors}
                 markedNumbers={markedNumbers}
                 drawnNumbers={drawnNumbers}
                 completedRows={completedRows}

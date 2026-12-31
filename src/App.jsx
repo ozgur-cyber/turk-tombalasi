@@ -1,0 +1,499 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { TombalaScene } from './components/scene/TombalaScene'
+import { LobbyScreen } from './components/ui/LobbyScreen'
+import { GameHUD } from './components/ui/GameHUD'
+import { BoardModal } from './components/ui/BoardModal'
+import { PlayersDrawer } from './components/ui/PlayersDrawer'
+import { CelebrationOverlay } from './components/ui/CelebrationOverlay'
+import { evaluateCardProgress } from './lib/tombalaLogic'
+import { soundEngine } from './lib/soundEngine'
+import {
+  claimMilestone,
+  createDemoRoom,
+  createRoom,
+  drawNumberForRoom,
+  joinRoom,
+  leaveCurrentRoom,
+  markNumberOnCard,
+  resetRoomForNewGame,
+  setRoomAutoDraw,
+  subscribeToRoom,
+  toggleHostPlaying,
+  tryRestoreSession,
+  updatePlayerCard,
+} from './lib/gameService'
+
+const AUTO_INTERVAL_OPTIONS = [3, 5, 8]
+
+function readInitialRoomCodeFromUrl() {
+  if (typeof window === 'undefined') return ''
+  const params = new URLSearchParams(window.location.search)
+  const code = params.get('oda') || params.get('room') || ''
+  return code.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 4)
+}
+
+export default function App() {
+  const [room, setRoom] = useState(null)
+  const [players, setPlayers] = useState([])
+  const [playerId, setPlayerId] = useState(null)
+
+  const [loading, setLoading] = useState(false)
+  const [lobbyError, setLobbyError] = useState('')
+  const [drawingBusy, setDrawingBusy] = useState(false)
+
+  const [sfxEnabled, setSfxEnabled] = useState(true)
+  const [speechEnabled, setSpeechEnabled] = useState(true)
+  const [boardOpen, setBoardOpen] = useState(false)
+  const [playersOpen, setPlayersOpen] = useState(false)
+  const [copiedType, setCopiedType] = useState(null)
+  const [toast, setToast] = useState(null)
+
+  // 3D animasyon ve kutlama tetikleyicileri
+  const [drawTrigger, setDrawTrigger] = useState(0)
+  const [celebrationKey, setCelebrationKey] = useState(0)
+  const [activeCelebration, setActiveCelebration] = useState(null)
+  const [invalidTapSignal, setInvalidTapSignal] = useState(null)
+
+  const initialUrlCode = useMemo(() => readInitialRoomCodeFromUrl(), [])
+  const lastSeenDrawCountRef = useRef(0)
+  const lastSeenEventIdRef = useRef(null)
+  const toastTimerRef = useRef(null)
+  const roomRef = useRef(room)
+  roomRef.current = room
+
+  const currentPlayer = useMemo(
+    () => players.find((p) => p.id === playerId) || null,
+    [players, playerId]
+  )
+
+  const showToast = useCallback((message, type = 'info', duration = 2600) => {
+    setToast({ message, type })
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToast(null), duration)
+  }, [])
+
+  // İlk kullanıcı dokunuşunda iOS Safari Web Audio kilidini aç
+  useEffect(() => {
+    const unlockAudio = () => soundEngine.unlock()
+    window.addEventListener('pointerdown', unlockAudio, { once: true })
+    return () => window.removeEventListener('pointerdown', unlockAudio)
+  }, [])
+
+  // Sayfa yenilendiğinde aktif oturum varsa otomatik geri bağlan
+  useEffect(() => {
+    let active = true
+    tryRestoreSession()
+      .then((restored) => {
+        if (!active || !restored) return
+        lastSeenDrawCountRef.current = restored.room.drawn_numbers?.length || 0
+        lastSeenEventIdRef.current = restored.room.last_event?.id || null
+        setRoom(restored.room)
+        setPlayers(restored.players)
+        setPlayerId(restored.player.id)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // Supabase Realtime veya Demo dinleyicisi
+  useEffect(() => {
+    if (!room?.id) return
+    const unsubscribe = subscribeToRoom(room, {
+      onRoomUpdate: (nextRoom) => {
+        setRoom((prev) => ({ ...(prev || {}), ...nextRoom, isDemo: prev?.isDemo }))
+      },
+      onPlayersUpdate: (nextPlayers) => {
+        setPlayers(nextPlayers)
+      },
+    })
+    return unsubscribe
+  }, [room?.id, room?.isDemo])
+
+  // Yeni sayı çekildiğinde 3D taş fırlatma animasyonu + ses + Türkçe okuma
+  useEffect(() => {
+    if (!room) return
+    const count = room.drawn_numbers?.length || 0
+    if (count > lastSeenDrawCountRef.current && room.current_number) {
+      setDrawTrigger((c) => c + 1)
+      soundEngine.playBallDraw()
+      // Küre sesi biter bitmez sayıyı Türkçe sesli oku
+      const num = room.current_number
+      setTimeout(() => soundEngine.speakNumber(num), 460)
+    }
+    lastSeenDrawCountRef.current = count
+  }, [room?.drawn_numbers?.length, room?.current_number])
+
+  // Çinko veya Tombala olayı geldiğinde tüm ekranlarda 3D konfeti + kutlama bildirimi
+  useEffect(() => {
+    const evt = room?.last_event
+    if (!evt?.id || evt.id === lastSeenEventIdRef.current) return
+    lastSeenEventIdRef.current = evt.id
+
+    setCelebrationKey((k) => k + 1)
+    setActiveCelebration(evt)
+
+    if (evt.type === 'tombala') {
+      soundEngine.playTombala()
+      soundEngine.speakAnnouncement(`Tombala! Tebrikler ${evt.playerName}!`)
+    } else if (evt.type === 'second_cinko') {
+      soundEngine.playCinko()
+      soundEngine.speakAnnouncement(`İkinci Çinko! ${evt.playerName}!`)
+    } else {
+      soundEngine.playCinko()
+      soundEngine.speakAnnouncement(`Birinci Çinko! ${evt.playerName}!`)
+    }
+  }, [room?.last_event])
+
+  // Yönetici otomatik çekiliş zamanlayıcısı
+  useEffect(() => {
+    if (!room || !currentPlayer?.is_host) return
+    if (!room.auto_draw || room.status === 'finished') return
+    if ((room.drawn_numbers?.length || 0) >= 90) return
+
+    const ms = Math.max(2000, (room.auto_draw_interval || 5) * 1000)
+    const timer = setInterval(() => {
+      const latestRoom = roomRef.current
+      if (!latestRoom || !latestRoom.auto_draw || latestRoom.status === 'finished') return
+      drawNumberForRoom(latestRoom).catch((err) => {
+        showToast(err.message || 'Otomatik çekilişte hata oluştu', 'error')
+      })
+    }, ms)
+
+    return () => clearInterval(timer)
+  }, [room?.id, room?.auto_draw, room?.auto_draw_interval, room?.status, currentPlayer?.is_host, showToast])
+
+  // Kart ilerlemesini ve tamamlanan satırları yalnızca çekilmiş sayılarla hesapla
+  const cardProgress = useMemo(() => {
+    if (!currentPlayer?.card_matrix) {
+      return {
+        rowStatuses: [],
+        completedRows: 0,
+        totalMarked: 0,
+        totalMissed: 0,
+        validMarkedNumbers: [],
+        hasFirstCinkoReady: false,
+        hasSecondCinkoReady: false,
+        hasTombalaReady: false,
+      }
+    }
+    return evaluateCardProgress(
+      currentPlayer.card_matrix,
+      currentPlayer.marked_numbers,
+      room?.drawn_numbers || []
+    )
+  }, [currentPlayer?.card_matrix, currentPlayer?.marked_numbers, room?.drawn_numbers])
+
+  const completedRowIndices = useMemo(
+    () => cardProgress.rowStatuses.filter((r) => r.isComplete).map((r) => r.rowIndex),
+    [cardProgress]
+  )
+
+  // Lobi aksiyonları
+  const handleCreateRoom = async ({ playerName, cardColor }) => {
+    soundEngine.unlock()
+    setLobbyError('')
+    setLoading(true)
+    try {
+      const res = await createRoom({ playerName, cardColor })
+      lastSeenDrawCountRef.current = 0
+      lastSeenEventIdRef.current = null
+      setRoom(res.room)
+      setPlayers(res.players)
+      setPlayerId(res.player.id)
+      showToast(`Oda ${res.room.code} kuruldu! Linki ailenizle paylaşın.`, 'success', 3500)
+    } catch (err) {
+      setLobbyError(err.message || 'Oda kurulamadı.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleJoinRoom = async ({ roomCode, playerName, cardColor }) => {
+    soundEngine.unlock()
+    setLobbyError('')
+    setLoading(true)
+    try {
+      const res = await joinRoom({ roomCode, playerName, cardColor })
+      lastSeenDrawCountRef.current = res.room.drawn_numbers?.length || 0
+      lastSeenEventIdRef.current = res.room.last_event?.id || null
+      setRoom(res.room)
+      setPlayers(res.players)
+      setPlayerId(res.player.id)
+      showToast(`Oda ${res.room.code} masasına hoş geldiniz!`, 'success')
+    } catch (err) {
+      setLobbyError(err.message || 'Odaya katılınamadı.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleStartDemo = ({ playerName, cardColor }) => {
+    soundEngine.unlock()
+    setLobbyError('')
+    const res = createDemoRoom({ playerName, cardColor })
+    lastSeenDrawCountRef.current = 0
+    lastSeenEventIdRef.current = null
+    setRoom(res.room)
+    setPlayers(res.players)
+    setPlayerId(res.player.id)
+    showToast('Demo masası hazır! "Sayı Çek" ile ilk taşı çekin.', 'success', 3200)
+  }
+
+  const handleLeaveRoom = async () => {
+    await leaveCurrentRoom(room, currentPlayer)
+    setRoom(null)
+    setPlayers([])
+    setPlayerId(null)
+    setActiveCelebration(null)
+    setBoardOpen(false)
+    setPlayersOpen(false)
+    lastSeenDrawCountRef.current = 0
+    lastSeenEventIdRef.current = null
+  }
+
+  // Davet linki & oda kodu kopyalama
+  const buildInviteUrl = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('oda', room?.code || '')
+    return url.toString()
+  }
+
+  const handleCopyInvite = async () => {
+    if (!room?.code) return
+    const inviteUrl = buildInviteUrl()
+    try {
+      if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
+        await navigator.share({
+          title: '3D Türk Tombalası',
+          text: `Tombala masasına katıl! Oda Kodu: ${room.code}`,
+          url: inviteUrl,
+        })
+        return
+      }
+      await navigator.clipboard.writeText(inviteUrl)
+      setCopiedType('link')
+      showToast(`Davet linki kopyalandı! (Oda: ${room.code})`, 'success')
+      setTimeout(() => setCopiedType(null), 2200)
+    } catch {
+      showToast(`Oda Kodu: ${room.code}`, 'info')
+    }
+  }
+
+  const handleCopyCode = async () => {
+    if (!room?.code) return
+    try {
+      await navigator.clipboard.writeText(room.code)
+      setCopiedType('code')
+      showToast(`Oda kodu (${room.code}) kopyalandı!`, 'success')
+      setTimeout(() => setCopiedType(null), 2200)
+    } catch {
+      showToast(`Oda Kodu: ${room.code}`, 'info')
+    }
+  }
+
+  // 3D Kart hücresine dokunma -> doğrulama + 3D pul düşürme + ahşap taş tıkırtısı
+  const handleCardCellTap = async (targetNumber) => {
+    if (!room || !currentPlayer) return
+    soundEngine.unlock()
+
+    const result = await markNumberOnCard(room, currentPlayer, targetNumber)
+    if (!result.ok) {
+      if (!result.alreadyMarked) {
+        soundEngine.playInvalid()
+        setInvalidTapSignal({ number: targetNumber, id: Date.now() })
+        showToast(result.reason, 'error', 2400)
+      }
+      return
+    }
+
+    soundEngine.playChipDrop()
+  }
+
+  // Yönetici sayı çekme
+  const handleDrawNumber = async () => {
+    if (!room || drawingBusy) return
+    soundEngine.unlock()
+    setDrawingBusy(true)
+    try {
+      await drawNumberForRoom(room)
+    } catch (err) {
+      showToast(err.message || 'Sayı çekilemedi.', 'error')
+    } finally {
+      setTimeout(() => setDrawingBusy(false), 380)
+    }
+  }
+
+  const handleToggleAutoDraw = async () => {
+    if (!room) return
+    soundEngine.unlock()
+    const next = !room.auto_draw
+    try {
+      await setRoomAutoDraw(room, next, room.auto_draw_interval || 5)
+      showToast(
+        next
+          ? `Otomatik çekiliş başladı (${room.auto_draw_interval || 5} sn).`
+          : 'Otomatik çekiliş durduruldu.',
+        'info'
+      )
+    } catch (err) {
+      showToast(err.message, 'error')
+    }
+  }
+
+  const handleCycleAutoInterval = async () => {
+    if (!room) return
+    const current = room.auto_draw_interval || 5
+    const idx = AUTO_INTERVAL_OPTIONS.indexOf(current)
+    const nextVal = AUTO_INTERVAL_OPTIONS[(idx + 1) % AUTO_INTERVAL_OPTIONS.length]
+    try {
+      await setRoomAutoDraw(room, room.auto_draw, nextVal)
+      showToast(`Otomatik çekiliş hızı: ${nextVal} saniye`, 'info', 1600)
+    } catch (err) {
+      showToast(err.message, 'error')
+    }
+  }
+
+  const handleToggleHostCard = async () => {
+    if (!room || !currentPlayer) return
+    try {
+      await toggleHostPlaying(room, currentPlayer, !currentPlayer.is_playing)
+    } catch (err) {
+      showToast(err.message, 'error')
+    }
+  }
+
+  const handleChangeCardColor = async (colorId) => {
+    if (!room || !currentPlayer) return
+    await updatePlayerCard(room, currentPlayer, { cardColor: colorId })
+  }
+
+  const handleRegenerateCard = async () => {
+    if (!room || !currentPlayer) return
+    soundEngine.playChipDrop()
+    await updatePlayerCard(room, currentPlayer, { regenerate: true })
+    showToast('Yeni tombala kartınız dağıtıldı!', 'info', 1600)
+  }
+
+  const handleClaimMilestone = async (claimType) => {
+    if (!room || !currentPlayer) return
+    soundEngine.unlock()
+    const res = await claimMilestone(claimType, room, currentPlayer)
+    if (!res.ok) {
+      soundEngine.playInvalid()
+      showToast(res.reason, 'error', 3000)
+      return
+    }
+  }
+
+  const handleResetGame = async () => {
+    if (!room) return
+    await resetRoomForNewGame(room, players)
+    setActiveCelebration(null)
+    lastSeenDrawCountRef.current = 0
+    lastSeenEventIdRef.current = null
+    showToast('Yeni tur hazır! Tüm oyunculara taze kartlar dağıtıldı.', 'success')
+  }
+
+  const handleToggleSfx = () => {
+    const next = !sfxEnabled
+    setSfxEnabled(next)
+    soundEngine.setSfxEnabled(next)
+  }
+
+  const handleToggleSpeech = () => {
+    const next = !speechEnabled
+    setSpeechEnabled(next)
+    soundEngine.setSpeechEnabled(next)
+    showToast(next ? 'Türkçe sesli okuma açıldı' : 'Sesli okuma kapatıldı', 'info', 1600)
+  }
+
+  const inGame = Boolean(room && currentPlayer)
+
+  return (
+    <main className="relative w-full h-full overflow-hidden">
+      {/* 3D Yılbaşı Tombala Sahnesi (Lobi ve Oyun boyunca canlı) */}
+      <TombalaScene
+        mode={inGame ? 'game' : 'lobby'}
+        showCard={Boolean(inGame && currentPlayer?.is_playing)}
+        cardMatrix={currentPlayer?.card_matrix || null}
+        cardColor={currentPlayer?.card_color || 'red'}
+        markedNumbers={cardProgress.validMarkedNumbers}
+        completedRows={completedRowIndices}
+        drawnNumbers={room?.drawn_numbers || []}
+        currentNumber={room?.current_number || null}
+        drawTrigger={drawTrigger}
+        isAutoDrawing={Boolean(room?.auto_draw)}
+        celebrationKey={celebrationKey}
+        onCellTap={handleCardCellTap}
+        invalidTapSignal={invalidTapSignal}
+      />
+
+      {/* Lobi veya Oyun Arayüzü */}
+      {!inGame ? (
+        <LobbyScreen
+          initialRoomCode={initialUrlCode}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onStartDemo={handleStartDemo}
+          loading={loading}
+          error={lobbyError}
+        />
+      ) : (
+        <>
+          <GameHUD
+            room={room}
+            player={currentPlayer}
+            players={players}
+            progress={cardProgress}
+            sfxEnabled={sfxEnabled}
+            speechEnabled={speechEnabled}
+            onToggleSfx={handleToggleSfx}
+            onToggleSpeech={handleToggleSpeech}
+            onOpenBoard={() => setBoardOpen(true)}
+            onOpenPlayers={() => setPlayersOpen(true)}
+            onCopyInvite={handleCopyInvite}
+            copiedType={copiedType}
+            onLeaveRoom={handleLeaveRoom}
+            onDrawNumber={handleDrawNumber}
+            onToggleAutoDraw={handleToggleAutoDraw}
+            onCycleAutoInterval={handleCycleAutoInterval}
+            onToggleHostCard={handleToggleHostCard}
+            onChangeCardColor={handleChangeCardColor}
+            onRegenerateCard={handleRegenerateCard}
+            onClaimMilestone={handleClaimMilestone}
+            onResetGame={handleResetGame}
+            drawingBusy={drawingBusy}
+            toast={toast}
+          />
+
+          <CelebrationOverlay
+            event={activeCelebration}
+            onDismiss={() => setActiveCelebration(null)}
+            isHost={Boolean(currentPlayer?.is_host)}
+            onNewGame={handleResetGame}
+          />
+
+          <BoardModal
+            open={boardOpen}
+            onClose={() => setBoardOpen(false)}
+            drawnNumbers={room?.drawn_numbers || []}
+            currentNumber={room?.current_number || null}
+          />
+
+          <PlayersDrawer
+            open={playersOpen}
+            onClose={() => setPlayersOpen(false)}
+            room={room}
+            players={players}
+            currentPlayerId={currentPlayer?.id}
+            onCopyInvite={handleCopyInvite}
+            onCopyCode={handleCopyCode}
+            copiedType={copiedType}
+          />
+        </>
+      )}
+    </main>
+  )
+}

@@ -1,0 +1,162 @@
+rules_version = '2';
+
+// 3D Türk Tombalası — Cloud Firestore Güvenlik Kuralları
+// Her telefon Firebase Anonim Kimlik ile giriş yapar.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function roomPath(code) {
+      return /databases/$(database)/documents/rooms/$(code);
+    }
+
+    function isHostOf(code) {
+      return signedIn() && get(roomPath(code)).data.hostUid == request.auth.uid;
+    }
+
+    function validWinner(w) {
+      return w == null || (w is map
+        && w.keys().hasOnly(['playerId', 'playerName', 'claimedAt'])
+        && w.playerId is string && w.playerName is string && w.claimedAt is string);
+    }
+
+    function validEvent(e) {
+      return e == null || (e is map
+        && e.keys().hasOnly(['id', 'type', 'playerId', 'playerName', 'timestamp'])
+        && e.type in ['first_cinko', 'second_cinko', 'tombala']);
+    }
+
+    function validRoom(d) {
+      return d.keys().hasOnly(['code', 'hostUid', 'status', 'drawnNumbers', 'currentNumber',
+          'autoDraw', 'autoDrawInterval', 'firstCinkoWinner', 'secondCinkoWinner',
+          'tombalaWinner', 'lastEvent', 'createdAt', 'updatedAt'])
+        && d.status in ['waiting', 'playing', 'finished']
+        && d.drawnNumbers is list && d.drawnNumbers.size() <= 90
+        && (d.currentNumber == null || (d.currentNumber is int && d.currentNumber >= 1 && d.currentNumber <= 90))
+        && d.autoDraw is bool
+        && d.autoDrawInterval is int && d.autoDrawInterval >= 2 && d.autoDrawInterval <= 30
+        && validWinner(d.firstCinkoWinner)
+        && validWinner(d.secondCinkoWinner)
+        && validWinner(d.tombalaWinner)
+        && validEvent(d.lastEvent)
+        && d.createdAt is int && d.updatedAt is int;
+    }
+
+    function roomImmutablesKept() {
+      return request.resource.data.hostUid == resource.data.hostUid
+        && request.resource.data.code == resource.data.code
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // Bir ödül alanı yalnızca boştan (null) → bu oyuncuya geçebilir; dolu alan değiştirilemez
+    function winnerFieldOk(field) {
+      return request.resource.data[field] == resource.data[field]
+        || (resource.data[field] == null
+            && request.resource.data[field].playerId == request.auth.uid);
+    }
+
+    match /rooms/{roomCode} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn()
+        && roomCode.size() == 4
+        && request.resource.data.code == roomCode
+        && request.resource.data.hostUid == request.auth.uid
+        && validRoom(request.resource.data)
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.drawnNumbers.size() == 0
+        && request.resource.data.currentNumber == null
+        && request.resource.data.firstCinkoWinner == null
+        && request.resource.data.secondCinkoWinner == null
+        && request.resource.data.tombalaWinner == null;
+
+      // Yönetici: çekiliş, otomatik çekiliş, yeni tur
+      allow update: if signedIn()
+        && resource.data.hostUid == request.auth.uid
+        && roomImmutablesKept()
+        && validRoom(request.resource.data);
+
+      // Odadaki oyuncu: sadece Çinko / Tombala ilanı
+      allow update: if signedIn()
+        && exists(/databases/$(database)/documents/rooms/$(roomCode)/players/$(request.auth.uid))
+        && roomImmutablesKept()
+        && validRoom(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'firstCinkoWinner', 'secondCinkoWinner', 'tombalaWinner',
+             'lastEvent', 'updatedAt', 'status', 'autoDraw'])
+        && winnerFieldOk('firstCinkoWinner')
+        && winnerFieldOk('secondCinkoWinner')
+        && winnerFieldOk('tombalaWinner')
+        && request.resource.data.lastEvent.playerId == request.auth.uid
+        && (request.resource.data.status == resource.data.status
+            || (request.resource.data.status == 'finished'
+                && resource.data.tombalaWinner == null
+                && request.resource.data.tombalaWinner != null));
+
+      allow delete: if signedIn() && resource.data.hostUid == request.auth.uid;
+
+      match /players/{playerUid} {
+        function validPlayer(d) {
+          return d.keys().hasOnly(['id', 'roomId', 'name', 'isHost', 'isPlaying', 'cardColor',
+              'cardCells', 'markedNumbers', 'hasFirstCinko', 'hasSecondCinko', 'hasTombala', 'joinedAt'])
+            && d.id == playerUid
+            && d.roomId == roomCode
+            && d.name is string && d.name.size() >= 1 && d.name.size() <= 32
+            && d.isHost is bool && d.isPlaying is bool
+            && d.cardColor in ['red', 'blue', 'green', 'yellow']
+            && d.cardCells is list && d.cardCells.size() == 27
+            && d.markedNumbers is list && d.markedNumbers.size() <= 15
+            && d.hasFirstCinko is bool && d.hasSecondCinko is bool && d.hasTombala is bool
+            && d.joinedAt is int;
+        }
+
+        function playerImmutablesKept() {
+          return request.resource.data.id == resource.data.id
+            && request.resource.data.roomId == resource.data.roomId
+            && request.resource.data.isHost == resource.data.isHost
+            && request.resource.data.joinedAt == resource.data.joinedAt;
+        }
+
+        allow read: if signedIn();
+
+        allow create: if signedIn()
+          && request.auth.uid == playerUid
+          && exists(roomPath(roomCode))
+          && validPlayer(request.resource.data)
+          && request.resource.data.markedNumbers.size() == 0
+          && request.resource.data.hasFirstCinko == false
+          && request.resource.data.hasSecondCinko == false
+          && request.resource.data.hasTombala == false
+          && request.resource.data.isHost == (get(roomPath(roomCode)).data.hostUid == playerUid);
+
+        // Oyuncunun kendisi: pul, kart, renk, çinko rozetleri
+        allow update: if signedIn()
+          && request.auth.uid == playerUid
+          && playerImmutablesKept()
+          && validPlayer(request.resource.data);
+
+        // Yönetici: yeni turda kart ve pulları sıfırlar
+        allow update: if isHostOf(roomCode)
+          && playerImmutablesKept()
+          && validPlayer(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'cardCells', 'markedNumbers', 'hasFirstCinko', 'hasSecondCinko', 'hasTombala'])
+          && request.resource.data.markedNumbers.size() == 0
+          && request.resource.data.hasFirstCinko == false
+          && request.resource.data.hasSecondCinko == false
+          && request.resource.data.hasTombala == false;
+
+        allow delete: if signedIn()
+          && (request.auth.uid == playerUid || isHostOf(roomCode));
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

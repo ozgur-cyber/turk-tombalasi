@@ -13,8 +13,8 @@ export default defineConfig({
           if (id.includes('node_modules/three') || id.includes('@react-three')) {
             return 'three-vendor'
           }
-          if (id.includes('@supabase')) {
-            return 'supabase-vendor'
+          if (id.includes('node_modules/firebase') || id.includes('@firebase')) {
+            return 'firebase-vendor'
           }
         },
       },

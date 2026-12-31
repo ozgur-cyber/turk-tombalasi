@@ -1,14 +1,28 @@
-import { supabase, isSupabaseConfigured } from './supabase'
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore'
+import { db, ensureAnonymousAuth, isFirebaseConfigured } from './firebase'
 import {
   drawNextNumber,
+  evaluateCardProgress,
   generateRoomCode,
   generateTombalaCard,
   validateClaim,
   validateMarkAttempt,
-  evaluateCardProgress,
 } from './tombalaLogic'
 
-const SESSION_KEY = 'turk_tombalasi_session_v1'
+const SESSION_KEY = 'turk_tombalasi_firebase_session_v1'
 
 function makeUuid() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -19,6 +33,60 @@ function makeUuid() {
     const v = c === 'x' ? r : (r & 0x3) | 0x8
     return v.toString(16)
   })
+}
+
+// Firestore iç içe dizileri desteklemediği için 3x9 kartı 27 elemanlı düz diziye çevirir
+function flattenCardMatrix(matrix) {
+  const flat = []
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 9; c++) {
+      const v = matrix?.[r]?.[c]
+      flat.push(typeof v === 'number' ? v : null)
+    }
+  }
+  return flat
+}
+
+function unflattenCardCells(cells) {
+  if (!Array.isArray(cells) || cells.length !== 27) return generateTombalaCard()
+  return [cells.slice(0, 9), cells.slice(9, 18), cells.slice(18, 27)]
+}
+
+function fromFirestoreRoom(docId, data) {
+  if (!data) return null
+  return {
+    id: docId,
+    code: data.code || docId,
+    host_id: data.hostUid,
+    status: data.status || 'waiting',
+    drawn_numbers: Array.isArray(data.drawnNumbers) ? data.drawnNumbers : [],
+    current_number: typeof data.currentNumber === 'number' ? data.currentNumber : null,
+    auto_draw: Boolean(data.autoDraw),
+    auto_draw_interval: data.autoDrawInterval || 5,
+    first_cinko_winner: data.firstCinkoWinner || null,
+    second_cinko_winner: data.secondCinkoWinner || null,
+    tombala_winner: data.tombalaWinner || null,
+    last_event: data.lastEvent || null,
+    isDemo: false,
+  }
+}
+
+function fromFirestorePlayer(docId, data) {
+  if (!data) return null
+  return {
+    id: data.id || docId,
+    room_id: data.roomId,
+    name: data.name || 'Oyuncu',
+    is_host: Boolean(data.isHost),
+    is_playing: data.isPlaying !== false,
+    card_color: data.cardColor || 'red',
+    card_matrix: unflattenCardCells(data.cardCells),
+    marked_numbers: Array.isArray(data.markedNumbers) ? data.markedNumbers : [],
+    has_first_cinko: Boolean(data.hasFirstCinko),
+    has_second_cinko: Boolean(data.hasSecondCinko),
+    has_tombala: Boolean(data.hasTombala),
+    joined_at: data.joinedAt || 0,
+  }
 }
 
 export function saveLocalSession(session) {
@@ -43,7 +111,7 @@ export function loadLocalSession() {
 }
 
 // ============================================================================
-// YEREL DEMO / PRATİK MOTORU (Supabase .env kurulmadan önce test için)
+// YEREL DEMO / PRATİK MOTORU (Firebase ayarları eklenmeden önce test için)
 // ============================================================================
 const demoState = {
   room: null,
@@ -74,7 +142,7 @@ export function createDemoRoom({ playerName, cardColor = 'red', cardMatrix = nul
     has_first_cinko: false,
     has_second_cinko: false,
     has_tombala: false,
-    joined_at: new Date().toISOString(),
+    joined_at: Date.now(),
   }
 
   const botColors = ['blue', 'green', 'yellow'].filter((c) => c !== cardColor)
@@ -91,7 +159,7 @@ export function createDemoRoom({ playerName, cardColor = 'red', cardMatrix = nul
       has_first_cinko: false,
       has_second_cinko: false,
       has_tombala: false,
-      joined_at: new Date(Date.now() + 100).toISOString(),
+      joined_at: Date.now() + 100,
       _isBot: true,
     },
     {
@@ -106,7 +174,7 @@ export function createDemoRoom({ playerName, cardColor = 'red', cardMatrix = nul
       has_first_cinko: false,
       has_second_cinko: false,
       has_tombala: false,
-      joined_at: new Date(Date.now() + 200).toISOString(),
+      joined_at: Date.now() + 200,
       _isBot: true,
     },
   ]
@@ -194,83 +262,85 @@ function advanceDemoBots(drawnNum) {
 }
 
 // ============================================================================
-// SUPABASE REALTIME + DEMO BİRLEŞİK SERVİS API'Sİ
+// FIREBASE CLOUD FIRESTORE + ANONYMOUS AUTH CANLI ÇOK OYUNCULU SERVİS
 // ============================================================================
 
 export async function createRoom({ playerName, cardColor = 'red', cardMatrix = null }) {
-  if (!isSupabaseConfigured || !supabase) {
+  if (!isFirebaseConfigured || !db) {
     throw new Error(
-      'Supabase bağlantı bilgileri (.env) henüz tanımlı değil. Demo Masası ile hemen deneyebilir veya .env dosyasını ekleyebilirsiniz.'
+      'Firebase bağlantı bilgileri henüz tanımlı değil. Demo Masası ile hemen deneyebilir veya Firebase ayarlarını ekleyebilirsiniz.'
     )
   }
 
-  const hostId = makeUuid()
   const cleanName = playerName.trim()
   if (!cleanName) throw new Error('Lütfen adınızı girin.')
 
-  // Benzersiz 4 haneli oda kodu üret (en fazla 5 deneme)
-  let createdRoom = null
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const code = generateRoomCode()
-    const { data, error } = await supabase
-      .from('rooms')
-      .insert({
-        code,
-        host_id: hostId,
-        status: 'waiting',
-        drawn_numbers: [],
-        current_number: null,
-        auto_draw: false,
-        auto_draw_interval: 5,
-      })
-      .select()
-      .single()
+  const user = await ensureAnonymousAuth()
+  if (!user) throw new Error('Firebase anonim oturum başlatılamadı.')
 
-    if (!error && data) {
-      createdRoom = data
+  // Benzersiz 4 haneli oda kodu bul
+  let chosenCode = null
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const candidate = generateRoomCode()
+    const snap = await getDoc(doc(db, 'rooms', candidate))
+    if (!snap.exists()) {
+      chosenCode = candidate
       break
-    }
-    if (error && error.code !== '23505') {
-      throw new Error(`Oda oluşturulamadı: ${error.message}`)
     }
   }
 
-  if (!createdRoom) {
+  if (!chosenCode) {
     throw new Error('Oda kodu üretilemedi. Lütfen tekrar deneyin.')
   }
 
-  const { data: hostPlayer, error: playerErr } = await supabase
-    .from('players')
-    .insert({
-      id: hostId,
-      room_id: createdRoom.id,
-      name: cleanName,
-      is_host: true,
-      is_playing: true,
-      card_color: cardColor,
-      card_matrix: cardMatrix || generateTombalaCard(),
-      marked_numbers: [],
-    })
-    .select()
-    .single()
-
-  if (playerErr) {
-    throw new Error(`Yönetici profili oluşturulamadı: ${playerErr.message}`)
+  const now = Date.now()
+  const roomDocData = {
+    code: chosenCode,
+    hostUid: user.uid,
+    status: 'waiting',
+    drawnNumbers: [],
+    currentNumber: null,
+    autoDraw: false,
+    autoDrawInterval: 5,
+    firstCinkoWinner: null,
+    secondCinkoWinner: null,
+    tombalaWinner: null,
+    lastEvent: null,
+    createdAt: now,
+    updatedAt: now,
   }
 
-  saveLocalSession({ roomId: createdRoom.id, playerId: hostPlayer.id, code: createdRoom.code })
-
-  return {
-    room: createdRoom,
-    player: hostPlayer,
-    players: [hostPlayer],
+  const matrix = cardMatrix || generateTombalaCard()
+  const playerDocData = {
+    id: user.uid,
+    roomId: chosenCode,
+    name: cleanName,
+    isHost: true,
+    isPlaying: true,
+    cardColor,
+    cardCells: flattenCardMatrix(matrix),
+    markedNumbers: [],
+    hasFirstCinko: false,
+    hasSecondCinko: false,
+    hasTombala: false,
+    joinedAt: now,
   }
+
+  // Önce odayı, ardından yönetici oyuncuyu kaydet (güvenlik kuralı odanın varlığını doğrular)
+  await setDoc(doc(db, 'rooms', chosenCode), roomDocData)
+  await setDoc(doc(db, 'rooms', chosenCode, 'players', user.uid), playerDocData)
+
+  saveLocalSession({ roomId: chosenCode, playerId: user.uid, code: chosenCode })
+
+  const room = fromFirestoreRoom(chosenCode, roomDocData)
+  const player = fromFirestorePlayer(user.uid, playerDocData)
+  return { room, player, players: [player] }
 }
 
 export async function joinRoom({ roomCode, playerName, cardColor = 'blue', cardMatrix = null }) {
-  if (!isSupabaseConfigured || !supabase) {
+  if (!isFirebaseConfigured || !db) {
     throw new Error(
-      'Çok oyunculu odaya katılmak için Supabase .env ayarları gerekli. Şimdilik Demo Masası açabilirsiniz.'
+      'Çok oyunculu odaya katılmak için Firebase ayarları gerekli. Şimdilik Demo Masası açabilirsiniz.'
     )
   }
 
@@ -284,78 +354,92 @@ export async function joinRoom({ roomCode, playerName, cardColor = 'blue', cardM
     throw new Error('Lütfen adınızı girin.')
   }
 
-  const { data: room, error: roomErr } = await supabase
-    .from('rooms')
-    .select('*')
-    .eq('code', cleanCode)
-    .maybeSingle()
+  const user = await ensureAnonymousAuth()
+  if (!user) throw new Error('Firebase anonim oturum başlatılamadı.')
 
-  if (roomErr) {
-    throw new Error(`Oda aranırken hata oluştu: ${roomErr.message}`)
-  }
-  if (!room) {
+  const roomRef = doc(db, 'rooms', cleanCode)
+  const roomSnap = await getDoc(roomRef)
+  if (!roomSnap.exists()) {
     throw new Error(`"${cleanCode}" kodlu oda bulunamadı. Kodu kontrol edin.`)
   }
 
-  const { data: player, error: playerErr } = await supabase
-    .from('players')
-    .insert({
-      room_id: room.id,
-      name: cleanName,
-      is_host: false,
-      is_playing: true,
-      card_color: cardColor,
-      card_matrix: cardMatrix || generateTombalaCard(),
-      marked_numbers: [],
-    })
-    .select()
-    .single()
+  const roomData = roomSnap.data()
+  const playerRef = doc(db, 'rooms', cleanCode, 'players', user.uid)
+  const existingPlayerSnap = await getDoc(playerRef)
 
-  if (playerErr) {
-    throw new Error(`Odaya katılınamadı: ${playerErr.message}`)
+  let player
+  if (existingPlayerSnap.exists()) {
+    player = fromFirestorePlayer(user.uid, existingPlayerSnap.data())
+  } else {
+    const matrix = cardMatrix || generateTombalaCard()
+    const now = Date.now()
+    const playerDocData = {
+      id: user.uid,
+      roomId: cleanCode,
+      name: cleanName,
+      isHost: user.uid === roomData.hostUid,
+      isPlaying: true,
+      cardColor,
+      cardCells: flattenCardMatrix(matrix),
+      markedNumbers: [],
+      hasFirstCinko: false,
+      hasSecondCinko: false,
+      hasTombala: false,
+      joinedAt: now,
+    }
+    await setDoc(playerRef, playerDocData)
+    player = fromFirestorePlayer(user.uid, playerDocData)
   }
 
-  const { data: players } = await supabase
-    .from('players')
-    .select('*')
-    .eq('room_id', room.id)
-    .order('joined_at', { ascending: true })
+  const playersSnap = await getDocs(
+    query(collection(db, 'rooms', cleanCode, 'players'), orderBy('joinedAt', 'asc'))
+  )
+  const players = playersSnap.docs.map((d) => fromFirestorePlayer(d.id, d.data()))
 
-  saveLocalSession({ roomId: room.id, playerId: player.id, code: room.code })
+  saveLocalSession({ roomId: cleanCode, playerId: user.uid, code: cleanCode })
 
   return {
-    room,
+    room: fromFirestoreRoom(cleanCode, roomData),
     player,
-    players: players || [player],
+    players: players.length > 0 ? players : [player],
   }
 }
 
 export async function tryRestoreSession() {
-  if (!isSupabaseConfigured || !supabase) return null
+  if (!isFirebaseConfigured || !db) return null
   const saved = loadLocalSession()
   if (!saved?.roomId || !saved?.playerId) return null
 
-  const [{ data: room }, { data: players }] = await Promise.all([
-    supabase.from('rooms').select('*').eq('id', saved.roomId).maybeSingle(),
-    supabase
-      .from('players')
-      .select('*')
-      .eq('room_id', saved.roomId)
-      .order('joined_at', { ascending: true }),
-  ])
-
-  if (!room || !players) {
+  const user = await ensureAnonymousAuth()
+  if (!user || user.uid !== saved.playerId) {
     saveLocalSession(null)
     return null
   }
 
-  const player = players.find((p) => p.id === saved.playerId)
+  const [roomSnap, playersSnap] = await Promise.all([
+    getDoc(doc(db, 'rooms', saved.roomId)),
+    getDocs(
+      query(collection(db, 'rooms', saved.roomId, 'players'), orderBy('joinedAt', 'asc'))
+    ),
+  ])
+
+  if (!roomSnap.exists()) {
+    saveLocalSession(null)
+    return null
+  }
+
+  const players = playersSnap.docs.map((d) => fromFirestorePlayer(d.id, d.data()))
+  const player = players.find((p) => p.id === user.uid)
   if (!player) {
     saveLocalSession(null)
     return null
   }
 
-  return { room, player, players }
+  return {
+    room: fromFirestoreRoom(saved.roomId, roomSnap.data()),
+    player,
+    players,
+  }
 }
 
 export function subscribeToRoom(room, { onRoomUpdate, onPlayersUpdate }) {
@@ -370,50 +454,26 @@ export function subscribeToRoom(room, { onRoomUpdate, onPlayersUpdate }) {
     }
   }
 
-  if (!supabase || !room?.id) return () => {}
+  if (!db || !room?.id) return () => {}
 
-  const roomId = room.id
-  const refetchPlayers = async () => {
-    const { data } = await supabase
-      .from('players')
-      .select('*')
-      .eq('room_id', roomId)
-      .order('joined_at', { ascending: true })
-    if (data) onPlayersUpdate(data)
-  }
+  const unsubRoom = onSnapshot(doc(db, 'rooms', room.id), (snap) => {
+    if (snap.exists()) {
+      onRoomUpdate(fromFirestoreRoom(snap.id, snap.data()))
+    }
+  })
 
-  const channel = supabase
-    .channel(`tombala_room_${roomId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'rooms',
-        filter: `id=eq.${roomId}`,
-      },
-      (payload) => {
-        if (payload.new && Object.keys(payload.new).length > 0) {
-          onRoomUpdate(payload.new)
-        }
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'players',
-        filter: `room_id=eq.${roomId}`,
-      },
-      () => {
-        refetchPlayers()
-      }
-    )
-    .subscribe()
+  const playersQuery = query(
+    collection(db, 'rooms', room.id, 'players'),
+    orderBy('joinedAt', 'asc')
+  )
+  const unsubPlayers = onSnapshot(playersQuery, (snapshot) => {
+    const nextPlayers = snapshot.docs.map((d) => fromFirestorePlayer(d.id, d.data()))
+    onPlayersUpdate(nextPlayers)
+  })
 
   return () => {
-    supabase.removeChannel(channel)
+    unsubRoom()
+    unsubPlayers()
   }
 }
 
@@ -434,24 +494,18 @@ export async function drawNumberForRoom(room) {
       current_number: nextNum,
     }
     notifyDemoListeners()
-    // Demo botları kısa bir gerçekçi gecikmeyle kartlarını işaretlesin
     setTimeout(() => advanceDemoBots(nextNum), 1600)
     return { number: nextNum, room: { ...demoState.room } }
   }
 
-  const { data, error } = await supabase
-    .from('rooms')
-    .update({
-      status: updatedDrawn.length >= 90 ? 'finished' : 'playing',
-      drawn_numbers: updatedDrawn,
-      current_number: nextNum,
-    })
-    .eq('id', room.id)
-    .select()
-    .single()
+  await updateDoc(doc(db, 'rooms', room.id), {
+    status: updatedDrawn.length >= 90 ? 'finished' : 'playing',
+    drawnNumbers: updatedDrawn,
+    currentNumber: nextNum,
+    updatedAt: Date.now(),
+  })
 
-  if (error) throw new Error(error.message)
-  return { number: nextNum, room: data }
+  return { number: nextNum }
 }
 
 export async function setRoomAutoDraw(room, autoDraw, interval = 5) {
@@ -466,23 +520,16 @@ export async function setRoomAutoDraw(room, autoDraw, interval = 5) {
     return demoState.room
   }
 
-  const { data, error } = await supabase
-    .from('rooms')
-    .update({
-      auto_draw: Boolean(autoDraw),
-      auto_draw_interval: interval,
-    })
-    .eq('id', room.id)
-    .select()
-    .single()
-
-  if (error) throw new Error(error.message)
-  return data
+  await updateDoc(doc(db, 'rooms', room.id), {
+    autoDraw: Boolean(autoDraw),
+    autoDrawInterval: interval,
+    updatedAt: Date.now(),
+  })
 }
 
 export async function toggleHostPlaying(room, player, isPlaying) {
-  if (!player) return
-  if (room?.isDemo) {
+  if (!player || !room) return
+  if (room.isDemo) {
     demoState.players = demoState.players.map((p) =>
       p.id === player.id ? { ...p, is_playing: isPlaying } : p
     )
@@ -490,11 +537,9 @@ export async function toggleHostPlaying(room, player, isPlaying) {
     return
   }
 
-  const { error } = await supabase
-    .from('players')
-    .update({ is_playing: isPlaying })
-    .eq('id', player.id)
-  if (error) throw new Error(error.message)
+  await updateDoc(doc(db, 'rooms', room.id, 'players', player.id), {
+    isPlaying: Boolean(isPlaying),
+  })
 }
 
 export async function updatePlayerCard(
@@ -502,20 +547,21 @@ export async function updatePlayerCard(
   player,
   { cardColor, cardMatrix = null, regenerate = false }
 ) {
-  if (!player) return
-  const updates = {}
-  if (cardColor) updates.card_color = cardColor
-  if ((room?.drawn_numbers?.length || 0) === 0) {
-    if (cardMatrix) {
-      updates.card_matrix = cardMatrix
-      updates.marked_numbers = []
-    } else if (regenerate) {
-      updates.card_matrix = generateTombalaCard()
-      updates.marked_numbers = []
-    }
-  }
+  if (!player || !room) return
+  const gameNotStarted = (room?.drawn_numbers?.length || 0) === 0
 
-  if (room?.isDemo) {
+  if (room.isDemo) {
+    const updates = {}
+    if (cardColor) updates.card_color = cardColor
+    if (gameNotStarted) {
+      if (cardMatrix) {
+        updates.card_matrix = cardMatrix
+        updates.marked_numbers = []
+      } else if (regenerate) {
+        updates.card_matrix = generateTombalaCard()
+        updates.marked_numbers = []
+      }
+    }
     demoState.players = demoState.players.map((p) =>
       p.id === player.id ? { ...p, ...updates } : p
     )
@@ -523,8 +569,19 @@ export async function updatePlayerCard(
     return
   }
 
-  const { error } = await supabase.from('players').update(updates).eq('id', player.id)
-  if (error) throw new Error(error.message)
+  const fsUpdates = {}
+  if (cardColor) fsUpdates.cardColor = cardColor
+  if (gameNotStarted) {
+    if (cardMatrix) {
+      fsUpdates.cardCells = flattenCardMatrix(cardMatrix)
+      fsUpdates.markedNumbers = []
+    } else if (regenerate) {
+      fsUpdates.cardCells = flattenCardMatrix(generateTombalaCard())
+      fsUpdates.markedNumbers = []
+    }
+  }
+
+  await updateDoc(doc(db, 'rooms', room.id, 'players', player.id), fsUpdates)
 }
 
 export async function markNumberOnCard(room, player, targetNumber) {
@@ -552,16 +609,14 @@ export async function markNumberOnCard(room, player, targetNumber) {
     return { ok: true, markedNumbers: nextMarked }
   }
 
-  const { error } = await supabase
-    .from('players')
-    .update({ marked_numbers: nextMarked })
-    .eq('id', player.id)
-
-  if (error) {
-    return { ok: false, reason: `İşaret kaydedilemedi: ${error.message}` }
+  try {
+    await updateDoc(doc(db, 'rooms', room.id, 'players', player.id), {
+      markedNumbers: nextMarked,
+    })
+    return { ok: true, markedNumbers: nextMarked }
+  } catch (err) {
+    return { ok: false, reason: `İşaret kaydedilemedi: ${err.message}` }
   }
-
-  return { ok: true, markedNumbers: nextMarked }
 }
 
 export async function claimMilestone(claimType, room, player) {
@@ -584,23 +639,23 @@ export async function claimMilestone(claimType, room, player) {
     timestamp: Date.now(),
   }
 
-  const roomUpdates = { last_event: eventPayload }
-  const playerUpdates = {}
-
-  if (claimType === 'first_cinko') {
-    roomUpdates.first_cinko_winner = winnerPayload
-    playerUpdates.has_first_cinko = true
-  } else if (claimType === 'second_cinko') {
-    roomUpdates.second_cinko_winner = winnerPayload
-    playerUpdates.has_second_cinko = true
-  } else if (claimType === 'tombala') {
-    roomUpdates.tombala_winner = winnerPayload
-    roomUpdates.status = 'finished'
-    roomUpdates.auto_draw = false
-    playerUpdates.has_tombala = true
-  }
-
   if (room.isDemo) {
+    const roomUpdates = { last_event: eventPayload }
+    const playerUpdates = {}
+
+    if (claimType === 'first_cinko') {
+      roomUpdates.first_cinko_winner = winnerPayload
+      playerUpdates.has_first_cinko = true
+    } else if (claimType === 'second_cinko') {
+      roomUpdates.second_cinko_winner = winnerPayload
+      playerUpdates.has_second_cinko = true
+    } else if (claimType === 'tombala') {
+      roomUpdates.tombala_winner = winnerPayload
+      roomUpdates.status = 'finished'
+      roomUpdates.auto_draw = false
+      playerUpdates.has_tombala = true
+    }
+
     demoState.room = { ...demoState.room, ...roomUpdates }
     demoState.players = demoState.players.map((p) =>
       p.id === player.id ? { ...p, ...playerUpdates } : p
@@ -609,32 +664,49 @@ export async function claimMilestone(claimType, room, player) {
     return { ok: true, event: eventPayload }
   }
 
-  // Yarış durumuna karşı odada ilgili ödül hâlâ boşsa güncelle
-  const colToCheck =
-    claimType === 'first_cinko'
-      ? 'first_cinko_winner'
-      : claimType === 'second_cinko'
-      ? 'second_cinko_winner'
-      : 'tombala_winner'
+  // Atomik Firestore Transaction: aynı anda iki kişi basarsa sadece ilk kazananı kaydeder
+  const roomRef = doc(db, 'rooms', room.id)
+  const playerRef = doc(db, 'rooms', room.id, 'players', player.id)
 
-  const { data: updatedRoom, error: roomErr } = await supabase
-    .from('rooms')
-    .update(roomUpdates)
-    .eq('id', room.id)
-    .is(colToCheck, null)
-    .select()
-    .maybeSingle()
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef)
+      if (!snap.exists()) throw new Error('Oda bulunamadı.')
+      const data = snap.data()
 
-  if (roomErr) {
-    return { ok: false, reason: `İlan kaydedilemedi: ${roomErr.message}` }
+      const roomUpdates = {
+        lastEvent: eventPayload,
+        updatedAt: Date.now(),
+      }
+      const playerUpdates = {}
+
+      if (claimType === 'first_cinko') {
+        if (data.firstCinkoWinner) throw new Error('ALREADY_CLAIMED')
+        roomUpdates.firstCinkoWinner = winnerPayload
+        playerUpdates.hasFirstCinko = true
+      } else if (claimType === 'second_cinko') {
+        if (data.secondCinkoWinner) throw new Error('ALREADY_CLAIMED')
+        roomUpdates.secondCinkoWinner = winnerPayload
+        playerUpdates.hasSecondCinko = true
+      } else if (claimType === 'tombala') {
+        if (data.tombalaWinner) throw new Error('ALREADY_CLAIMED')
+        roomUpdates.tombalaWinner = winnerPayload
+        roomUpdates.status = 'finished'
+        roomUpdates.autoDraw = false
+        playerUpdates.hasTombala = true
+      }
+
+      tx.update(roomRef, roomUpdates)
+      tx.update(playerRef, playerUpdates)
+    })
+
+    return { ok: true, event: eventPayload }
+  } catch (err) {
+    if (err.message === 'ALREADY_CLAIMED') {
+      return { ok: false, reason: 'Başka bir oyuncu az önce bu ödülü kazandı!' }
+    }
+    return { ok: false, reason: `İlan kaydedilemedi: ${err.message}` }
   }
-  if (!updatedRoom) {
-    return { ok: false, reason: 'Başka bir oyuncu az önce bu ödülü kazandı!' }
-  }
-
-  await supabase.from('players').update(playerUpdates).eq('id', player.id)
-
-  return { ok: true, event: eventPayload }
 }
 
 export async function resetRoomForNewGame(room, players) {
@@ -664,34 +736,30 @@ export async function resetRoomForNewGame(room, players) {
     return
   }
 
-  await supabase
-    .from('rooms')
-    .update({
-      status: 'waiting',
-      drawn_numbers: [],
-      current_number: null,
-      auto_draw: false,
-      first_cinko_winner: null,
-      second_cinko_winner: null,
-      tombala_winner: null,
-      last_event: null,
-    })
-    .eq('id', room.id)
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'rooms', room.id), {
+    status: 'waiting',
+    drawnNumbers: [],
+    currentNumber: null,
+    autoDraw: false,
+    firstCinkoWinner: null,
+    secondCinkoWinner: null,
+    tombalaWinner: null,
+    lastEvent: null,
+    updatedAt: Date.now(),
+  })
 
-  await Promise.all(
-    (players || []).map((p) =>
-      supabase
-        .from('players')
-        .update({
-          card_matrix: generateTombalaCard(),
-          marked_numbers: [],
-          has_first_cinko: false,
-          has_second_cinko: false,
-          has_tombala: false,
-        })
-        .eq('id', p.id)
-    )
-  )
+  for (const p of players || []) {
+    batch.update(doc(db, 'rooms', room.id, 'players', p.id), {
+      cardCells: flattenCardMatrix(generateTombalaCard()),
+      markedNumbers: [],
+      hasFirstCinko: false,
+      hasSecondCinko: false,
+      hasTombala: false,
+    })
+  }
+
+  await batch.commit()
 }
 
 export async function leaveCurrentRoom(room, player) {
@@ -705,7 +773,11 @@ export async function leaveCurrentRoom(room, player) {
     return
   }
 
-  if (supabase) {
-    await supabase.from('players').delete().eq('id', player.id)
+  if (db) {
+    try {
+      await deleteDoc(doc(db, 'rooms', room.id, 'players', player.id))
+    } catch {
+      // ignore if already removed
+    }
   }
 }

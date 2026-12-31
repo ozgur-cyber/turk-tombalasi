@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Crown, Users, Sparkles, Play, AlertCircle, LayoutGrid } from 'lucide-react'
 import { CARD_COLOR_LIST, generateTombalaCard } from '../../lib/tombalaLogic'
-import { isSupabaseConfigured } from '../../lib/supabase'
+import { isFirebaseConfigured } from '../../lib/firebase'
 import { MiniTombalaCard } from './MiniTombalaCard'
 import { CardPickerModal } from './CardPickerModal'
 
@@ -188,9 +188,9 @@ export function LobbyScreen({
 
         {/* Demo / Pratik Masası */}
         <div className="mt-3.5 pt-3.5 border-t border-amber-200/10">
-          {!isSupabaseConfigured && (
+          {!isFirebaseConfigured && (
             <p className="text-[11px] text-amber-200/65 text-center mb-2 leading-relaxed">
-              Çok oyunculu için Supabase anahtarlarınızı ekleyin. Hemen 3D denemek için:
+              Çok oyunculu için Firebase ayarlarınızı ekleyin. Hemen 3D denemek için:
             </p>
           )}
           <button
@@ -206,7 +206,7 @@ export function LobbyScreen({
             className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
-            {isSupabaseConfigured ? 'Tek Cihaz Demo Masası' : 'Demo Masasında Hemen Oyna (3D)'}
+            {isFirebaseConfigured ? 'Tek Cihaz Demo Masası' : 'Demo Masasında Hemen Oyna (3D)'}
           </button>
         </div>
       </div>

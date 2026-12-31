@@ -95,6 +95,10 @@ service cloud.firestore {
         && (request.resource.data.status == resource.data.status
             || (request.resource.data.status == 'finished'
                 && resource.data.tombalaWinner == null
+                && request.resource.data.tombalaWinner != null))
+        && (request.resource.data.autoDraw == resource.data.autoDraw
+            || (request.resource.data.autoDraw == false
+                && resource.data.tombalaWinner == null
                 && request.resource.data.tombalaWinner != null));
 
       allow delete: if signedIn() && resource.data.hostUid == request.auth.uid;
@@ -133,11 +137,13 @@ service cloud.firestore {
           && request.resource.data.hasTombala == false
           && request.resource.data.isHost == (get(roomPath(roomCode)).data.hostUid == playerUid);
 
-        // Oyuncunun kendisi: pul, kart, renk, çinko rozetleri
+        // Oyuncunun kendisi: pul, kart (yalnızca oyun başlamadan), renk, çinko rozetleri
         allow update: if signedIn()
           && request.auth.uid == playerUid
           && playerImmutablesKept()
-          && validPlayer(request.resource.data);
+          && validPlayer(request.resource.data)
+          && (request.resource.data.cardCells == resource.data.cardCells
+              || get(roomPath(roomCode)).data.drawnNumbers.size() == 0);
 
         // Yönetici: yeni turda kart ve pulları sıfırlar
         allow update: if isHostOf(roomCode)

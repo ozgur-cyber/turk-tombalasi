@@ -176,7 +176,13 @@ export function getStoneNumberTexture(num) {
   }
   ctx.restore()
 
-  // Klasik koyu kırmızı/kahve oyma dış çember
+  // Klasik koyu kırmızı/kahve oyma dış çember + iç ışık halkası
+  ctx.beginPath()
+  ctx.arc(cx, cy, size * 0.445, 0, Math.PI * 2)
+  ctx.strokeStyle = 'rgba(255, 244, 220, 0.45)'
+  ctx.lineWidth = 4
+  ctx.stroke()
+
   ctx.beginPath()
   ctx.arc(cx, cy, size * 0.415, 0, Math.PI * 2)
   ctx.strokeStyle = '#7c2419'
@@ -189,16 +195,18 @@ export function getStoneNumberTexture(num) {
   ctx.lineWidth = 2.5
   ctx.stroke()
 
-  // Net okunaklı büyük sayı
+  // Net okunaklı büyük sayı (hafif oyma gölgesiyle)
   const str = String(num)
-  ctx.fillStyle = '#33120b'
   ctx.font = `800 ${str.length === 1 ? 128 : 112}px "Plus Jakarta Sans", system-ui, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
+  ctx.fillStyle = 'rgba(255, 246, 225, 0.5)'
+  ctx.fillText(str, cx + 1.5, cy + 5.5)
+  ctx.fillStyle = '#33120b'
   ctx.fillText(str, cx, cy + 4)
 
-  // 6 ve 9 karışıklığını önleyen klasik ahşap taş alt çizgisi
-  if (num === 6 || num === 9 || num === 66 || num === 69 || num === 89) {
+  // 6 ve 9 ters okuma karışıklığını önleyen klasik ahşap taş alt çizgisi
+  if ([6, 9, 19, 61, 66, 68, 69, 89].includes(num)) {
     ctx.fillStyle = '#7c2419'
     ctx.fillRect(cx - 32, cy + 56, 64, 7)
   }

@@ -95,6 +95,7 @@ export function CardPickerModal({
               <button
                 key={c.id}
                 type="button"
+                aria-label={`${c.label} kartları göster`}
                 onClick={() => handleColorFilter(c.id)}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
                   filterColor === c.id
@@ -106,7 +107,7 @@ export function CardPickerModal({
                   className="w-3 h-3 rounded-full border border-white/60"
                   style={{ backgroundColor: c.swatch }}
                 />
-                <span className="hidden xs:inline">{c.label}</span>
+                <span className="hidden sm:inline">{c.label}</span>
               </button>
             ))}
           </div>
@@ -115,10 +116,10 @@ export function CardPickerModal({
             type="button"
             id="shuffle-deck-btn"
             onClick={() => handleShuffleDeck(filterColor)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-bold cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-bold cursor-pointer"
           >
             <Shuffle className="w-3.5 h-3.5" />
-            Yeni Kartlar Göster
+            Yeni Kartlar
           </button>
         </div>
 

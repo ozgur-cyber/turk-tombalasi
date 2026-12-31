@@ -38,6 +38,21 @@ class TombalaSoundEngine {
 
   unlock() {
     this._ensureContext()
+    if (
+      !this._speechPrimed &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      this._speechPrimed = true
+      try {
+        const silent = new SpeechSynthesisUtterance('')
+        silent.volume = 0
+        silent.lang = 'tr-TR'
+        window.speechSynthesis.speak(silent)
+      } catch {
+        // ignore on restricted environments
+      }
+    }
   }
 
   setSfxEnabled(enabled) {
@@ -278,46 +293,47 @@ class TombalaSoundEngine {
     pop.start(now + 0.32)
   }
 
-  /**
-   * Çekilen sayıyı Türkçe (tr-TR) sesli okur
-   */
-  speakNumber(num) {
+  _speak(text, rate = 0.96, pitch = 1.04) {
     if (!this.speechEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       return
     }
     try {
-      window.speechSynthesis.cancel()
-      const text = numberToTurkishWords(num)
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = 'tr-TR'
-      if (this.trVoice) utterance.voice = this.trVoice
-      utterance.rate = 0.96
-      utterance.pitch = 1.04
-      utterance.volume = 1.0
-      window.speechSynthesis.speak(utterance)
+      const synth = window.speechSynthesis
+      const wasBusy = synth.speaking || synth.pending
+      if (wasBusy) synth.cancel()
+
+      const run = () => {
+        const utterance = new SpeechSynthesisUtterance(text)
+        utterance.lang = 'tr-TR'
+        if (this.trVoice) utterance.voice = this.trVoice
+        utterance.rate = rate
+        utterance.pitch = pitch
+        utterance.volume = 1.0
+        synth.speak(utterance)
+      }
+
+      if (wasBusy) {
+        setTimeout(run, 40)
+      } else {
+        run()
+      }
     } catch {
       // Bazı tarayıcılarda konuşma sentezi sessizce atlanabilir
     }
   }
 
   /**
+   * Çekilen sayıyı Türkçe (tr-TR) sesli okur
+   */
+  speakNumber(num) {
+    this._speak(numberToTurkishWords(num), 0.96, 1.04)
+  }
+
+  /**
    * Çinko / Tombala anonsu
    */
   speakAnnouncement(text) {
-    if (!this.speechEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return
-    }
-    try {
-      window.speechSynthesis.cancel()
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = 'tr-TR'
-      if (this.trVoice) utterance.voice = this.trVoice
-      utterance.rate = 1.0
-      utterance.pitch = 1.1
-      window.speechSynthesis.speak(utterance)
-    } catch {
-      // ignore
-    }
+    this._speak(text, 1.0, 1.1)
   }
 }
 

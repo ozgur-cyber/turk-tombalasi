@@ -87,12 +87,19 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', unlockAudio)
   }, [])
 
+  const drawingBusyRef = useRef(false)
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
+
   // Sayfa yenilendiğinde aktif oturum varsa otomatik geri bağlan
+  // (Ancak URL'de farklı bir oda davet kodu ?oda=XXXX varsa eski oturumu açma)
   useEffect(() => {
     let active = true
     tryRestoreSession()
       .then((restored) => {
         if (!active || !restored) return
+        if (initialUrlCode && restored.room.code !== initialUrlCode) {
+          return
+        }
         lastSeenDrawCountRef.current = restored.room.drawn_numbers?.length || 0
         lastSeenEventIdRef.current = restored.room.last_event?.id || null
         setRoom(restored.room)
@@ -103,9 +110,9 @@ export default function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [initialUrlCode])
 
-  // Supabase Realtime veya Demo dinleyicisi
+  // Firebase Firestore Realtime veya Demo dinleyicisi
   useEffect(() => {
     if (!room?.id) return
     const unsubscribe = subscribeToRoom(room, {
@@ -115,9 +122,12 @@ export default function App() {
       onPlayersUpdate: (nextPlayers) => {
         setPlayers(nextPlayers)
       },
+      onError: () => {
+        showToast('Canlı bağlantı kesildi, yeniden bağlanılıyor...', 'error', 3200)
+      },
     })
     return unsubscribe
-  }, [room?.id, room?.isDemo])
+  }, [room?.id, room?.isDemo, showToast])
 
   // Yeni sayı çekildiğinde 3D taş fırlatma animasyonu + ses + Türkçe okuma
   useEffect(() => {
@@ -127,15 +137,22 @@ export default function App() {
       setDrawTrigger((c) => c + 1)
       soundEngine.playBallDraw()
       const num = room.current_number
-      setTimeout(() => soundEngine.speakNumber(num), 460)
+      const speechTimer = setTimeout(() => soundEngine.speakNumber(num), 460)
+      lastSeenDrawCountRef.current = count
+      return () => clearTimeout(speechTimer)
     }
     lastSeenDrawCountRef.current = count
   }, [room?.drawn_numbers?.length, room?.current_number])
 
   // Çinko veya Tombala olayı geldiğinde tüm ekranlarda 3D konfeti + kutlama bildirimi
+  // Yeni tur başladığında (last_event === null) tüm oyuncularda eski kutlamayı kapat
   useEffect(() => {
     const evt = room?.last_event
-    if (!evt?.id || evt.id === lastSeenEventIdRef.current) return
+    if (!evt?.id) {
+      setActiveCelebration(null)
+      return
+    }
+    if (evt.id === lastSeenEventIdRef.current) return
     lastSeenEventIdRef.current = evt.id
 
     setCelebrationKey((k) => k + 1)
@@ -151,6 +168,13 @@ export default function App() {
       soundEngine.playCinko()
       soundEngine.speakAnnouncement(`Birinci Çinko! ${evt.playerName}!`)
     }
+
+    if (evt.type !== 'tombala') {
+      const autoHide = setTimeout(() => {
+        setActiveCelebration((cur) => (cur?.id === evt.id ? null : cur))
+      }, 6000)
+      return () => clearTimeout(autoHide)
+    }
   }, [room?.last_event])
 
   // Yönetici otomatik çekiliş zamanlayıcısı
@@ -163,9 +187,15 @@ export default function App() {
     const timer = setInterval(() => {
       const latestRoom = roomRef.current
       if (!latestRoom || !latestRoom.auto_draw || latestRoom.status === 'finished') return
-      drawNumberForRoom(latestRoom).catch((err) => {
-        showToast(err.message || 'Otomatik çekilişte hata oluştu', 'error')
-      })
+      if (drawingBusyRef.current) return
+      drawingBusyRef.current = true
+      drawNumberForRoom(latestRoom)
+        .catch((err) => {
+          showToast(err.message || 'Otomatik çekilişte hata oluştu', 'error')
+        })
+        .finally(() => {
+          drawingBusyRef.current = false
+        })
     }, ms)
 
     return () => clearInterval(timer)
@@ -299,6 +329,7 @@ export default function App() {
   }
 
   const handleLeaveRoom = async () => {
+    setLeaveConfirmOpen(false)
     await leaveCurrentRoom(room, currentPlayer)
     setRoom(null)
     setPlayers([])
@@ -371,15 +402,19 @@ export default function App() {
 
   // Yönetici sayı çekme
   const handleDrawNumber = async () => {
-    if (!room || drawingBusy) return
+    if (!room || drawingBusy || drawingBusyRef.current) return
     soundEngine.unlock()
     setDrawingBusy(true)
+    drawingBusyRef.current = true
     try {
       await drawNumberForRoom(room)
     } catch (err) {
       showToast(err.message || 'Sayı çekilemedi.', 'error')
     } finally {
-      setTimeout(() => setDrawingBusy(false), 380)
+      setTimeout(() => {
+        setDrawingBusy(false)
+        drawingBusyRef.current = false
+      }, 380)
     }
   }
 
@@ -424,21 +459,33 @@ export default function App() {
 
   const handleChangeCardColor = async (colorId) => {
     if (!room || !currentPlayer) return
-    await updatePlayerCard(room, currentPlayer, { cardColor: colorId })
+    try {
+      await updatePlayerCard(room, currentPlayer, { cardColor: colorId })
+    } catch (err) {
+      showToast(err.message || 'Kart rengi değiştirilemedi.', 'error')
+    }
   }
 
   const handleRegenerateCard = async () => {
     if (!room || !currentPlayer) return
-    soundEngine.playChipDrop()
-    await updatePlayerCard(room, currentPlayer, { regenerate: true })
-    showToast('Yeni tombala kartınız dağıtıldı!', 'info', 1600)
+    try {
+      soundEngine.playChipDrop()
+      await updatePlayerCard(room, currentPlayer, { regenerate: true })
+      showToast('Yeni tombala kartınız dağıtıldı!', 'info', 1600)
+    } catch (err) {
+      showToast(err.message || 'Kart yenilenemedi.', 'error')
+    }
   }
 
   const handlePickCustomCard = async ({ cardMatrix, cardColor }) => {
     if (!room || !currentPlayer) return
-    soundEngine.playChipDrop()
-    await updatePlayerCard(room, currentPlayer, { cardMatrix, cardColor })
-    showToast('Seçtiğiniz kart masaya yerleştirildi!', 'success', 1800)
+    try {
+      soundEngine.playChipDrop()
+      await updatePlayerCard(room, currentPlayer, { cardMatrix, cardColor })
+      showToast('Seçtiğiniz kart masaya yerleştirildi!', 'success', 1800)
+    } catch (err) {
+      showToast(err.message || 'Kart seçimi kaydedilemedi.', 'error')
+    }
   }
 
   const handleClaimMilestone = async (claimType) => {
@@ -454,11 +501,15 @@ export default function App() {
 
   const handleResetGame = async () => {
     if (!room) return
-    await resetRoomForNewGame(room, players)
-    setActiveCelebration(null)
-    lastSeenDrawCountRef.current = 0
-    lastSeenEventIdRef.current = null
-    showToast('Yeni tur hazır! Kart Seç ile kartınızı değiştirebilirsiniz.', 'success')
+    try {
+      await resetRoomForNewGame(room, players)
+      setActiveCelebration(null)
+      lastSeenDrawCountRef.current = 0
+      lastSeenEventIdRef.current = null
+      showToast('Yeni tur hazır! Kart Seç ile kartınızı değiştirebilirsiniz.', 'success')
+    } catch (err) {
+      showToast(err.message || 'Yeni tur başlatılamadı.', 'error')
+    }
   }
 
   const handleToggleSfx = () => {
@@ -487,6 +538,7 @@ export default function App() {
   }
 
   const inGame = Boolean(room && currentPlayer)
+  const hostPresent = Boolean(room?.isDemo || players.some((p) => p.is_host))
 
   return (
     <main className="relative w-full h-full overflow-hidden">
@@ -523,6 +575,7 @@ export default function App() {
             room={room}
             player={currentPlayer}
             players={players}
+            hostPresent={hostPresent}
             progress={cardProgress}
             sfxEnabled={sfxEnabled}
             speechEnabled={speechEnabled}
@@ -535,7 +588,7 @@ export default function App() {
             onOpenCardPicker={() => setCardPickerOpen(true)}
             onCopyInvite={handleCopyInvite}
             copiedType={copiedType}
-            onLeaveRoom={handleLeaveRoom}
+            onLeaveRoom={() => setLeaveConfirmOpen(true)}
             onDrawNumber={handleDrawNumber}
             onToggleAutoDraw={handleToggleAutoDraw}
             onCycleAutoInterval={handleCycleAutoInterval}
@@ -580,6 +633,45 @@ export default function App() {
             currentColor={currentPlayer?.card_color || 'red'}
             onSelectCard={handlePickCustomCard}
           />
+
+          {/* Masadan Ayrıl Onay Penceresi */}
+          {leaveConfirmOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-float-in"
+              onClick={() => setLeaveConfirmOpen(false)}
+            >
+              <div
+                className="w-full max-w-xs glass-walnut rounded-3xl p-5 text-center border border-amber-300/30"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h3 className="font-display text-lg font-bold text-amber-50">
+                  Masadan ayrılmak istiyor musun?
+                </h3>
+                <p className="text-xs text-amber-200/75 mt-1.5 leading-relaxed">
+                  {currentPlayer?.is_host && players.length > 1
+                    ? 'Yönetici olarak çıkarsan masada yeni sayı çekilemez.'
+                    : 'Çıkarsan lobi ekranına dönersin.'}
+                </p>
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setLeaveConfirmOpen(false)}
+                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-amber-100 text-xs font-bold cursor-pointer"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="button"
+                    id="confirm-leave-btn"
+                    onClick={handleLeaveRoom}
+                    className="py-2.5 px-3 rounded-xl bg-red-600/85 hover:bg-red-600 text-amber-50 text-xs font-bold cursor-pointer"
+                  >
+                    Masadan Çık
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </main>

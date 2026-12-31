@@ -61,13 +61,12 @@ function ResponsiveCameraRig({ mode = 'lobby', showCard = true }) {
       targetPos.set(0, camY, camZ)
       lookTarget.set(0, 0.22, -0.05)
     } else {
-      // Masaüstü & yatay tablet: kartı alt HUD çubuğunun üzerine temizçe yerleştir
-      const requiredWidth = 7.4
+      // Masaüstü & yatay tablet: hem pirinç küre tam sığsın hem kart alt HUD üstünde net dursun
+      const requiredWidth = 8.4
       const neededDist = requiredWidth / (2 * tanHalfFov * aspect)
-      const dist = Math.max(7.8, neededDist)
-      targetPos.set(0, 0.48 + dist * 0.78, 1.38 + dist * 0.65)
-      // İleriye doğru odaklanarak kartı ekranın orta-üst güvenli alanına taşı
-      lookTarget.set(0, 0.25, 1.18)
+      const dist = Math.max(8.5, neededDist)
+      targetPos.set(0, 0.45 + dist * 0.72, 1.45 + dist * 0.66)
+      lookTarget.set(0, 0.35, 0.25)
     }
 
     const dt = Math.min(delta, 0.05)
@@ -131,36 +130,36 @@ export function TombalaScene({
             antialias: true,
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.08,
+            toneMappingExposure: 1.12,
           }}
         >
           {/* Sıcak loş yılbaşı odası arka planı ve derinlik sisi */}
           <color attach="background" args={['#150b07']} />
-          <fog attach="fog" args={['#150b07', 14, 32]} />
+          <fog attach="fog" args={['#150b07', 14, 34]} />
 
           {/* Optimize Sıcak Yılbaşı Işıklandırması */}
-          <ambientLight intensity={0.48} color="#ffe3be" />
-          <hemisphereLight args={['#ffd9a6', '#2a140a', 0.55]} />
+          <ambientLight intensity={0.46} color="#ffe3be" />
+          <hemisphereLight args={['#ffd9a6', '#2a140a', 0.6]} />
 
           {/* Ana sıcak masa lambası (yumuşak gölgeler, mobil uyumlu 1024 gölge haritası) */}
           <spotLight
-            position={[0.8, 7.6, 3.2]}
-            angle={0.76}
+            position={[0.8, 7.8, 3.2]}
+            angle={0.78}
             penumbra={0.68}
-            intensity={48}
+            intensity={54}
             color="#ffdfae"
             castShadow
             shadow-mapSize-width={1024}
             shadow-mapSize-height={1024}
-            shadow-bias={-0.0005}
+            shadow-bias={-0.0004}
             shadow-radius={3}
           />
 
-          {/* Kart ve uçan taş için ön sıcak dolgu ışığı */}
-          <pointLight position={[0, 3.8, 3.8]} intensity={7.0} distance={14} color="#ffe5c4" />
+          {/* Kart, pullar ve uçan taş için ön sıcak dolgu ışığı */}
+          <pointLight position={[0, 3.8, 3.8]} intensity={7.5} distance={15} color="#ffe8c9" />
 
-          {/* Arka soğuk kış gecesi kenar vurgu ışığı (pirinç kürede derinlik verir) */}
-          <directionalLight position={[-4, 4, -6]} intensity={0.55} color="#7aa2d4" />
+          {/* Arka soğuk kış gecesi kenar vurgu ışığı (pirinç kürede ve süslerde parlaklık verir) */}
+          <directionalLight position={[-4.5, 4.5, -6]} intensity={0.75} color="#8ab4e6" />
 
           <Suspense fallback={null}>
             <HolidayTable />
@@ -184,6 +183,7 @@ export function TombalaScene({
                 cardMatrix={cardMatrix}
                 cardColor={cardColor}
                 markedNumbers={markedNumbers}
+                drawnNumbers={drawnNumbers}
                 completedRows={completedRows}
                 onCellTap={onCellTap}
                 invalidTapSignal={invalidTapSignal}

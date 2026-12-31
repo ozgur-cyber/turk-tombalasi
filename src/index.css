@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@theme {
+  --breakpoint-xs: 24rem;
+}
+
 @layer base {
   :root {
     --font-display: 'Fraunces', Georgia, serif;
@@ -20,6 +24,11 @@
     color: #fbf3e6;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(245, 206, 140, 0.28) transparent;
   }
 }
 

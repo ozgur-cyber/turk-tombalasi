@@ -442,7 +442,7 @@ export async function tryRestoreSession() {
   }
 }
 
-export function subscribeToRoom(room, { onRoomUpdate, onPlayersUpdate }) {
+export function subscribeToRoom(room, { onRoomUpdate, onPlayersUpdate, onError }) {
   if (room?.isDemo) {
     const handler = (r, p) => {
       if (r) onRoomUpdate(r)
@@ -456,20 +456,32 @@ export function subscribeToRoom(room, { onRoomUpdate, onPlayersUpdate }) {
 
   if (!db || !room?.id) return () => {}
 
-  const unsubRoom = onSnapshot(doc(db, 'rooms', room.id), (snap) => {
-    if (snap.exists()) {
-      onRoomUpdate(fromFirestoreRoom(snap.id, snap.data()))
-    }
-  })
+  const handleErr = (err) => {
+    if (onError) onError(err)
+  }
+
+  const unsubRoom = onSnapshot(
+    doc(db, 'rooms', room.id),
+    (snap) => {
+      if (snap.exists()) {
+        onRoomUpdate(fromFirestoreRoom(snap.id, snap.data()))
+      }
+    },
+    handleErr
+  )
 
   const playersQuery = query(
     collection(db, 'rooms', room.id, 'players'),
     orderBy('joinedAt', 'asc')
   )
-  const unsubPlayers = onSnapshot(playersQuery, (snapshot) => {
-    const nextPlayers = snapshot.docs.map((d) => fromFirestorePlayer(d.id, d.data()))
-    onPlayersUpdate(nextPlayers)
-  })
+  const unsubPlayers = onSnapshot(
+    playersQuery,
+    (snapshot) => {
+      const nextPlayers = snapshot.docs.map((d) => fromFirestorePlayer(d.id, d.data()))
+      onPlayersUpdate(nextPlayers)
+    },
+    handleErr
+  )
 
   return () => {
     unsubRoom()
@@ -481,12 +493,10 @@ export async function drawNumberForRoom(room) {
   if (!room) return null
   if (room.status === 'finished') return null
 
-  const nextNum = drawNextNumber(room.drawn_numbers || [])
-  if (nextNum === null) return null
-
-  const updatedDrawn = [...(room.drawn_numbers || []), nextNum]
-
   if (room.isDemo) {
+    const nextNum = drawNextNumber(demoState.room?.drawn_numbers || room.drawn_numbers || [])
+    if (nextNum === null) return null
+    const updatedDrawn = [...(demoState.room?.drawn_numbers || []), nextNum]
     demoState.room = {
       ...demoState.room,
       status: updatedDrawn.length >= 90 ? 'finished' : 'playing',
@@ -498,14 +508,30 @@ export async function drawNumberForRoom(room) {
     return { number: nextNum, room: { ...demoState.room } }
   }
 
-  await updateDoc(doc(db, 'rooms', room.id), {
-    status: updatedDrawn.length >= 90 ? 'finished' : 'playing',
-    drawnNumbers: updatedDrawn,
-    currentNumber: nextNum,
-    updatedAt: Date.now(),
+  // Atomik Firestore Transaction: hızlı tıklama veya otomatik çekilişte çakışmayı/ezilmeyi önler
+  const roomRef = doc(db, 'rooms', room.id)
+  const drawnNum = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef)
+    if (!snap.exists()) throw new Error('Oda bulunamadı.')
+    const data = snap.data()
+    if (data.status === 'finished') return null
+
+    const currentDrawn = Array.isArray(data.drawnNumbers) ? data.drawnNumbers : []
+    const nextNum = drawNextNumber(currentDrawn)
+    if (nextNum === null) return null
+
+    const updatedDrawn = [...currentDrawn, nextNum]
+    tx.update(roomRef, {
+      status: updatedDrawn.length >= 90 ? 'finished' : 'playing',
+      drawnNumbers: updatedDrawn,
+      currentNumber: nextNum,
+      updatedAt: Date.now(),
+    })
+    return nextNum
   })
 
-  return { number: nextNum }
+  if (drawnNum === null) return null
+  return { number: drawnNum }
 }
 
 export async function setRoomAutoDraw(room, autoDraw, interval = 5) {
@@ -581,6 +607,7 @@ export async function updatePlayerCard(
     }
   }
 
+  if (Object.keys(fsUpdates).length === 0) return
   await updateDoc(doc(db, 'rooms', room.id, 'players', player.id), fsUpdates)
 }
 
@@ -736,6 +763,7 @@ export async function resetRoomForNewGame(room, players) {
     return
   }
 
+  const livePlayersSnap = await getDocs(collection(db, 'rooms', room.id, 'players'))
   const batch = writeBatch(db)
   batch.update(doc(db, 'rooms', room.id), {
     status: 'waiting',
@@ -749,15 +777,15 @@ export async function resetRoomForNewGame(room, players) {
     updatedAt: Date.now(),
   })
 
-  for (const p of players || []) {
-    batch.update(doc(db, 'rooms', room.id, 'players', p.id), {
+  livePlayersSnap.forEach((playerDoc) => {
+    batch.update(playerDoc.ref, {
       cardCells: flattenCardMatrix(generateTombalaCard()),
       markedNumbers: [],
       hasFirstCinko: false,
       hasSecondCinko: false,
       hasTombala: false,
     })
-  }
+  })
 
   await batch.commit()
 }

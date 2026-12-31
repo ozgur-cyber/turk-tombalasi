@@ -26,6 +26,7 @@ export function GameHUD({
   room,
   player,
   players = [],
+  hostPresent = true,
   progress,
   sfxEnabled,
   speechEnabled,
@@ -112,7 +113,7 @@ export function GameHUD({
                 }`}
               >
                 <Wand2 className="w-3.5 h-3.5" />
-                <span className="hidden xs:inline">Oto Pul</span>
+                <span className="hidden sm:inline">Oto Pul</span>
               </button>
             )}
 
@@ -232,17 +233,28 @@ export function GameHUD({
             )}
           </div>
         </div>
+
+        {!hostPresent && !isFinished && (
+          <div className="flex justify-center">
+            <span className="px-3 py-1 rounded-full bg-red-950/85 border border-red-400/40 text-red-200 text-xs font-semibold">
+              Yönetici masadan ayrıldı. Yeni oyun için yeni oda kurabilirsiniz.
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* BİLDİRİM TOAST */}
+      {/* BİLDİRİM TOAST (Kart araç çubuğuyla çakışmaması için üst güvenli bölgede) */}
       {toast && (
-        <div className="fixed inset-x-0 bottom-44 sm:bottom-36 z-30 flex justify-center px-4 pointer-events-none">
+        <div
+          role={toast.type === 'error' ? 'alert' : 'status'}
+          className="fixed inset-x-0 top-28 sm:top-24 z-30 flex justify-center px-4 pointer-events-none"
+        >
           <div
-            className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold shadow-xl border backdrop-blur-md animate-float-in ${
+            className={`px-4 py-2 rounded-2xl text-xs sm:text-sm font-semibold shadow-xl border backdrop-blur-md animate-float-in text-center max-w-md ${
               toast.type === 'error'
-                ? 'bg-red-950/90 border-red-400/45 text-red-100'
+                ? 'bg-red-950/92 border-red-400/50 text-red-100'
                 : toast.type === 'success'
-                ? 'bg-emerald-950/90 border-emerald-400/45 text-emerald-100'
+                ? 'bg-emerald-950/92 border-emerald-400/50 text-emerald-100'
                 : 'bg-[#26140c]/92 border-amber-300/35 text-amber-100'
             }`}
           >

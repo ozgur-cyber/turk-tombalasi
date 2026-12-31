@@ -31,18 +31,18 @@ export function LobbyScreen({
   }
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col items-center justify-center p-4 safe-top safe-bottom overflow-y-auto">
-      <div className="w-full max-w-md glass-walnut rounded-3xl p-5 sm:p-6 animate-float-in my-auto">
+    <div className="fixed inset-0 z-20 flex flex-col items-center justify-center p-3 sm:p-4 safe-top safe-bottom overflow-y-auto">
+      <div className="w-full max-w-md glass-walnut rounded-3xl p-4 sm:p-5 animate-float-in my-auto">
         {/* Başlık */}
-        <div className="text-center mb-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/25 text-amber-200 text-xs font-semibold tracking-wide mb-2">
+        <div className="text-center mb-3">
+          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/25 text-amber-200 text-[11px] font-semibold tracking-wide mb-1.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
             YILBAŞI AİLE MASASI · 3D
           </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-amber-50">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-amber-50">
             Türk Tombalası
           </h1>
-          <p className="text-xs sm:text-sm text-amber-100/70 mt-1">
+          <p className="text-xs text-amber-100/70 mt-0.5">
             Herkes kendi telefonundan bağlansın, şanslı kartını seçip 3D masada oynasın.
           </p>
         </div>

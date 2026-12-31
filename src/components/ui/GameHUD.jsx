@@ -184,15 +184,34 @@ export function GameHUD({
           <div className="pointer-events-auto glass-pill rounded-2xl px-3 py-1.5 flex items-center gap-2.5">
             <div className="flex items-center gap-2">
               <span className="text-[10px] uppercase tracking-wider font-bold text-amber-200/65">
-                Son Taş
+                Son Top
               </span>
               <div
                 id="current-number-badge"
-                className={`w-9 h-9 rounded-full flex items-center justify-center font-extrabold text-base shadow-inner border-2 ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center font-extrabold text-sm shadow-lg border-2 ${
                   currentNumber
-                    ? 'bg-gradient-to-b from-[#f7dfba] to-[#d9a667] text-[#3a120a] border-[#8b281c]'
+                    ? 'text-[#1b100b] border-amber-200/80'
                     : 'bg-black/40 text-amber-200/35 border-amber-200/15'
                 }`}
+                style={
+                  currentNumber
+                    ? {
+                        background:
+                          'radial-gradient(circle at 32% 28%, #ffffff 0%, #f9f3e5 56%, #d9c9a8 100%)',
+                        boxShadow: `0 0 0 3px ${
+                          currentNumber <= 18
+                            ? '#c82828'
+                            : currentNumber <= 36
+                            ? '#1c5fb8'
+                            : currentNumber <= 54
+                            ? '#1b7a4a'
+                            : currentNumber <= 72
+                            ? '#d4860a'
+                            : '#7c248f'
+                        }, 0 4px 12px rgba(0,0,0,0.45)`,
+                      }
+                    : undefined
+                }
               >
                 {currentNumber ?? '—'}
               </div>

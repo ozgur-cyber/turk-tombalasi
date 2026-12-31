@@ -18,20 +18,20 @@ export function TombalaCage({ position = [-1.65, 0, -2.35], drawTrigger = 0, isA
   const spinVelocityRef = useRef(0.35)
   const lastTriggerRef = useRef(drawTrigger)
 
-  // Küre içindeki 36 ahşap/fildişi tombala taşı (deterministik kurulum -> 0 render purity uyarısı)
+  // Küre içindeki 42 gerçekçi renkli parlak tombala topu
   const balls = useMemo(() => {
     const list = []
-    const palette = ['#edd2a4', '#e6be82', '#f3dfc0', '#d9a767', '#c83b2b']
-    for (let i = 0; i < 36; i++) {
-      const r = 0.2 + seeded(i * 5 + 1) * 0.45
+    const palette = ['#c82828', '#1c5fb8', '#1b7a4a', '#d4860a', '#7c248f', '#f4ebd9']
+    for (let i = 0; i < 42; i++) {
+      const r = 0.16 + seeded(i * 5 + 1) * 0.48
       const theta = seeded(i * 5 + 2) * Math.PI * 2
       const phi = Math.acos(2 * seeded(i * 5 + 3) - 1)
       list.push({
         x: r * Math.sin(phi) * Math.cos(theta),
-        y: r * Math.sin(phi) * Math.sin(theta) - 0.16,
+        y: r * Math.sin(phi) * Math.sin(theta) - 0.18,
         z: r * Math.cos(phi),
         phase: seeded(i * 5 + 4) * Math.PI * 2,
-        speed: 1.5 + seeded(i * 5 + 5) * 2.2,
+        speed: 1.8 + seeded(i * 5 + 5) * 2.6,
         color: new THREE.Color(palette[i % palette.length]),
       })
     }
@@ -40,7 +40,7 @@ export function TombalaCage({ position = [-1.65, 0, -2.35], drawTrigger = 0, isA
 
   const dummy = useMemo(() => new THREE.Object3D(), [])
 
-  // Sabit taş renklerini GPU'ya tek seferde yükle (her karede yeniden yükleme yok)
+  // Sabit top renklerini GPU'ya tek seferde yükle
   useEffect(() => {
     if (!ballsRef.current) return
     for (let i = 0; i < balls.length; i++) {
@@ -52,14 +52,14 @@ export function TombalaCage({ position = [-1.65, 0, -2.35], drawTrigger = 0, isA
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.05)
 
-    // Yeni sayı çekildiğinde küreye hızlı dönüş ivmesi ver
+    // Yeni sayı çekildiğinde küreye güçlü dönüş ivmesi ver
     if (drawTrigger !== lastTriggerRef.current) {
       lastTriggerRef.current = drawTrigger
-      spinVelocityRef.current = 9.5
+      spinVelocityRef.current = 11.2
     }
 
-    const baseSpeed = isAutoDrawing ? 1.35 : 0.42
-    spinVelocityRef.current = THREE.MathUtils.lerp(spinVelocityRef.current, baseSpeed, dt * 2.1)
+    const baseSpeed = isAutoDrawing ? 1.45 : 0.42
+    spinVelocityRef.current = THREE.MathUtils.lerp(spinVelocityRef.current, baseSpeed, dt * 1.9)
 
     if (drumRef.current) {
       drumRef.current.rotation.x += spinVelocityRef.current * dt
@@ -68,20 +68,22 @@ export function TombalaCage({ position = [-1.65, 0, -2.35], drawTrigger = 0, isA
       crankRef.current.rotation.x += spinVelocityRef.current * dt
     }
 
-    // Küre içindeki taşların yuvarlanma/çalkalanma hareketi
+    // Küre içindeki topların gerçekçi yerçekimli çalkalanma/savrulma hareketi
     if (ballsRef.current) {
       const t = clock.getElapsedTime()
-      const energy = Math.min(1, (spinVelocityRef.current - 0.35) / 5.5)
+      const energy = Math.min(1, (spinVelocityRef.current - 0.35) / 6.2)
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i]
-        const tumble = energy * 0.48
-        const angle = t * b.speed * (0.4 + energy * 2.4) + b.phase
-        const bx = b.x * (0.85 + energy * 0.2)
-        const by = Math.max(-0.56, b.y + Math.sin(angle) * (0.04 + tumble))
-        const bz = b.z * Math.cos(angle * 0.5) - b.y * Math.sin(angle * 0.2) * energy
+        const angle = t * b.speed * (0.45 + energy * 3.1) + b.phase
+        const swirl = 0.06 + energy * 0.56
+        // Yavaşken tabanda toplanır, hızlanınca kafes içinde yukarı savrulur
+        const baseY = THREE.MathUtils.lerp(-0.46 + (i % 4) * 0.11, b.y + 0.12, energy)
+        const bx = THREE.MathUtils.clamp(b.x * (0.82 + energy * 0.28) + Math.cos(angle * 0.9) * energy * 0.14, -0.58, 0.58)
+        const by = THREE.MathUtils.clamp(baseY + Math.sin(angle) * swirl, -0.58, 0.56)
+        const bz = THREE.MathUtils.clamp(b.z * Math.cos(angle * 0.55) + Math.sin(angle * 0.7) * swirl * 0.55, -0.58, 0.58)
 
         dummy.position.set(bx, by, bz)
-        dummy.rotation.set(angle, angle * 0.7, 0)
+        dummy.rotation.set(angle * 1.3, angle * 0.9, angle * 0.5)
         dummy.scale.setScalar(1)
         dummy.updateMatrix()
         ballsRef.current.setMatrixAt(i, dummy.matrix)
@@ -170,16 +172,16 @@ export function TombalaCage({ position = [-1.65, 0, -2.35], drawTrigger = 0, isA
           )
         })}
 
-        {/* Taş çıkış kapağı parlak pirinç çerçevesi */}
+        {/* Top çıkış kapağı parlak pirinç çerçevesi */}
         <mesh position={[0, 0, 0.78]}>
           <torusGeometry args={[0.175, 0.026, 10, 24]} />
           <meshStandardMaterial color="#f5d27d" roughness={0.18} metalness={0.94} />
         </mesh>
 
-        {/* İçeride yuvarlanan tombala topları/taşları */}
+        {/* İçeride yuvarlanan parlak 3D tombala topları */}
         <instancedMesh ref={ballsRef} args={[null, null, balls.length]}>
-          <sphereGeometry args={[0.095, 12, 12]} />
-          <meshStandardMaterial roughness={0.38} metalness={0.06} />
+          <sphereGeometry args={[0.105, 14, 14]} />
+          <meshPhysicalMaterial roughness={0.18} metalness={0.05} clearcoat={0.9} clearcoatRoughness={0.1} />
         </instancedMesh>
       </group>
 

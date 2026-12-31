@@ -1,73 +1,55 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { getStoneNumberTexture, getTrayFeltTexture } from './textures'
+import { getTombalaBallTexture, getTrayFeltTexture } from './textures'
 
 const TRAY_COLS = 5
 const TRAY_ROWS = 3
-const MAX_TRAY_STONES = TRAY_COLS * TRAY_ROWS // Masa üstündeki tablada son 15 taş görünür
+const MAX_TRAY_BALLS = TRAY_COLS * TRAY_ROWS // Masa üstündeki tablada son 15 top görünür
 
 /**
- * Tekil 3D ahşap tombala taşı (üst ve alt yüzeyde net sayı dokulu silindir pul/taş)
+ * Gerçekçi 3D Parlak Numaralı Tombala Topu (SphereGeometry + Clearcoat + Gerçek Sayı)
  */
-function WoodenStoneMesh({ number, radius = 0.24, height = 0.09, ...props }) {
-  const faceTex = useMemo(() => getStoneNumberTexture(number), [number])
-  const materials = useMemo(() => {
-    const sideMat = new THREE.MeshStandardMaterial({
-      color: '#cfa064',
-      roughness: 0.44,
-      metalness: 0.08,
-    })
-    const capMat = new THREE.MeshStandardMaterial({
-      map: faceTex,
-      roughness: 0.34,
-      metalness: 0.05,
-    })
-    return [sideMat, capMat, capMat]
-  }, [faceTex])
+function TombalaBallMesh({ number, radius = 0.22, ...props }) {
+  const ballTex = useMemo(() => getTombalaBallTexture(number), [number])
 
-  useEffect(() => {
-    return () => {
-      materials.forEach((m) => m.dispose())
-    }
-  }, [materials])
-
-  // Three.js CylinderGeometry üst kapak UV'si 90° saat yönünde yatıktır; +PI/2 ile sayıyı dikleştir
   return (
-    <group {...props}>
-      <mesh castShadow receiveShadow material={materials} rotation={[0, Math.PI / 2, 0]}>
-        <cylinderGeometry args={[radius, radius * 1.02, height, 32]} />
-      </mesh>
-      {/* İnce parlak ahşap üst pah halkası */}
-      <mesh position={[0, height / 2 + 0.001, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[radius * 0.91, radius * 0.99, 32]} />
-        <meshStandardMaterial color="#e8c38a" roughness={0.35} metalness={0.12} />
-      </mesh>
-    </group>
+    <mesh castShadow receiveShadow {...props}>
+      <sphereGeometry args={[radius, 36, 28]} />
+      <meshPhysicalMaterial
+        map={ballTex}
+        roughness={0.16}
+        metalness={0.04}
+        clearcoat={1.0}
+        clearcoatRoughness={0.08}
+        reflectivity={0.9}
+      />
+    </mesh>
   )
 }
 
 /**
- * Tabladaki bir slotun dünya koordinatını hesaplar
+ * Tabladaki bir top yuvasının dünya koordinatını hesaplar
  */
 function getTraySlotWorldPos(slotIndex, trayPos) {
   const col = slotIndex % TRAY_COLS
   const row = Math.floor(slotIndex / TRAY_COLS)
-  const spacingX = 0.5
-  const spacingZ = 0.48
+  const spacingX = 0.51
+  const spacingZ = 0.49
   const startX = -((TRAY_COLS - 1) * spacingX) / 2
   const startZ = -((TRAY_ROWS - 1) * spacingZ) / 2
 
   return new THREE.Vector3(
     trayPos[0] + startX + col * spacingX,
-    trayPos[1] + 0.145,
+    trayPos[1] + 0.285,
     trayPos[2] + startZ + row * spacingZ
   )
 }
 
 /**
- * Çekilen taşın küreden fırlayıp kameraya yakınlaşarak dönmesi
- * ve ardından masa üstündeki ahşap/çuha tablaya yerleşmesi animasyonu
+ * Çekilen 3D numaralı tombala topunun küreden fırlayıp gerçekçi dönme ivmesiyle
+ * kameraya yakınlaşması, sayıyı net şekilde döndürerek göstermesi ve ardından
+ * masa üstündeki yuvalı tablaya zıplayarak yerleşmesi animasyonu
  */
 export function DrawnStoneShowcase({
   drawnNumbers = [],
@@ -78,6 +60,7 @@ export function DrawnStoneShowcase({
 }) {
   const trayFelt = useMemo(() => getTrayFeltTexture(), [])
   const heroGroupRef = useRef()
+  const ballSpinRef = useRef()
   const haloRef = useRef()
   const animRef = useRef({
     active: false,
@@ -89,7 +72,7 @@ export function DrawnStoneShowcase({
   const [flyingNumber, setFlyingNumber] = useState(null)
   const [settledCount, setSettledCount] = useState(drawnNumbers.length)
 
-  // Yeni sayı çekildiğinde fırlatma + sergileme + tablaya inme sekansını başlat
+  // Yeni sayı çekildiğinde fırlatma + gerçekçi dönerek sergileme + tablaya sekerek yerleşme
   useEffect(() => {
     if (!currentNumber || drawTrigger === 0) {
       setFlyingNumber(null)
@@ -98,7 +81,7 @@ export function DrawnStoneShowcase({
       return
     }
 
-    const visibleList = drawnNumbers.slice(-MAX_TRAY_STONES)
+    const visibleList = drawnNumbers.slice(-MAX_TRAY_BALLS)
     const slotIdx = Math.max(0, visibleList.length - 1)
     const target = getTraySlotWorldPos(slotIdx, trayPosition)
 
@@ -113,7 +96,7 @@ export function DrawnStoneShowcase({
     }
   }, [currentNumber, drawTrigger])
 
-  // Eğer oda sıfırlanırsa tabloyu temizle
+  // Oda sıfırlanırsa tablayı temizle
   useEffect(() => {
     if (drawnNumbers.length === 0) {
       setFlyingNumber(null)
@@ -122,139 +105,193 @@ export function DrawnStoneShowcase({
     }
   }, [drawnNumbers.length])
 
-  const startPos = useMemo(
-    () => new THREE.Vector3(cagePosition[0], cagePosition[1] + 0.55, cagePosition[2] + 0.9),
+  // Kürenin ön oluk kanalından çıkış noktası
+  const chuteStartPos = useMemo(
+    () => new THREE.Vector3(cagePosition[0], cagePosition[1] + 0.56, cagePosition[2] + 0.55),
     [cagePosition]
   )
-  const showcasePos = useMemo(() => new THREE.Vector3(0.0, 2.25, 1.35), [])
+  const chuteExitPos = useMemo(
+    () => new THREE.Vector3(cagePosition[0], cagePosition[1] + 0.42, cagePosition[2] + 1.08),
+    [cagePosition]
+  )
+  const showcasePos = useMemo(() => new THREE.Vector3(0.0, 2.32, 1.38), [])
   const tmpVec = useMemo(() => new THREE.Vector3(), [])
+
+  // Tabladaki 15 top yuvasının yerel koordinatları
+  const trayCupOffsets = useMemo(() => {
+    const cups = []
+    const spacingX = 0.51
+    const spacingZ = 0.49
+    const startX = -((TRAY_COLS - 1) * spacingX) / 2
+    const startZ = -((TRAY_ROWS - 1) * spacingZ) / 2
+    for (let r = 0; r < TRAY_ROWS; r++) {
+      for (let c = 0; c < TRAY_COLS; c++) {
+        cups.push([startX + c * spacingX, startZ + r * spacingZ])
+      }
+    }
+    return cups
+  }, [])
 
   useFrame((_, delta) => {
     const anim = animRef.current
-    if (!anim.active || !heroGroupRef.current) return
+    if (!anim.active || !heroGroupRef.current || !ballSpinRef.current) return
 
     anim.elapsed += Math.min(delta, 0.05)
     const t = anim.elapsed
 
-    // Faz 1 (0 -> 0.55s): Küreden kavisle kameraya doğru fırlama
-    if (t < 0.55) {
-      const p = t / 0.55
+    // Faz 0 (0 -> 0.22s): Top pirinç oluktan yuvarlanarak çıkar
+    if (t < 0.22) {
+      const p = t / 0.22
+      const ease = p * p
+      tmpVec.lerpVectors(chuteStartPos, chuteExitPos, ease)
+      heroGroupRef.current.position.copy(tmpVec)
+      heroGroupRef.current.scale.setScalar(THREE.MathUtils.lerp(0.65, 0.82, ease))
+      ballSpinRef.current.rotation.set(p * Math.PI * 2.2, p * Math.PI * 0.8, p * 0.4)
+      if (haloRef.current) haloRef.current.visible = false
+      return
+    }
+
+    // Faz 1 (0.22 -> 0.82s): Oluktan kavisle kameraya fırlama & hızlı çok eksenli gerçekçi dönüş
+    if (t < 0.82) {
+      const p = (t - 0.22) / 0.6
       const ease = 1 - Math.pow(1 - p, 3)
-      tmpVec.lerpVectors(startPos, showcasePos, ease)
-      tmpVec.y += Math.sin(p * Math.PI) * 0.95
+      tmpVec.lerpVectors(chuteExitPos, showcasePos, ease)
+      tmpVec.y += Math.sin(p * Math.PI) * 1.05
       heroGroupRef.current.position.copy(tmpVec)
 
-      // Havada döne döne gelip kameraya dik dönme
-      heroGroupRef.current.rotation.set(
-        THREE.MathUtils.lerp(0.2, 1.18, ease),
-        THREE.MathUtils.lerp(Math.PI * 2, 0, ease),
-        THREE.MathUtils.lerp(0.45, 0, ease)
-      )
-      const s = THREE.MathUtils.lerp(0.65, 2.2, ease)
+      const s = THREE.MathUtils.lerp(0.82, 2.55, ease)
       heroGroupRef.current.scale.setScalar(s)
 
+      // Top havada hızla dönerek gerçek sayısını parlatır, sonra kameraya kilitlenmeye hazırlanır
+      const spinEase = 1 - Math.pow(1 - p, 2.4)
+      const rotY = THREE.MathUtils.lerp(Math.PI * 4.0, Math.PI * 0.35, spinEase)
+      const rotX = THREE.MathUtils.lerp(Math.PI * 2.4, -0.62 + 0.35, spinEase)
+      const rotZ = THREE.MathUtils.lerp(0.9, 0.14, spinEase)
+      ballSpinRef.current.rotation.set(rotX, rotY, rotZ)
+
       if (haloRef.current) {
-        haloRef.current.visible = p > 0.5
-        haloRef.current.scale.setScalar(1 + (p - 0.5) * 0.6)
-        haloRef.current.material.opacity = Math.max(0, (p - 0.5) * 0.72)
+        haloRef.current.visible = p > 0.55
+        haloRef.current.scale.setScalar(1.0 + (p - 0.55) * 0.8)
+        haloRef.current.material.opacity = Math.max(0, (p - 0.55) * 0.65)
       }
       return
     }
 
-    // Faz 2 (0.55 -> 1.85s): Kamera önünde net sergileme & zarif dönüş
-    if (t < 1.85) {
-      const p = (t - 0.55) / 1.3
+    // Faz 2 (0.82 -> 2.22s): Kamera önünde doğal sönümlü dönme & gerçek sayının net kilitlenmesi
+    if (t < 2.22) {
+      const p = (t - 0.82) / 1.4
       heroGroupRef.current.position.set(
         showcasePos.x,
-        showcasePos.y + Math.sin(p * Math.PI * 2) * 0.05,
+        showcasePos.y + Math.sin(p * Math.PI * 2) * 0.045,
         showcasePos.z
       )
-      heroGroupRef.current.rotation.set(
-        1.18 + Math.sin(p * Math.PI * 2) * 0.07,
-        Math.sin(p * Math.PI * 2) * 0.22,
-        Math.cos(p * Math.PI) * 0.05
-      )
-      heroGroupRef.current.scale.setScalar(2.2)
+      heroGroupRef.current.scale.setScalar(2.55)
+
+      // Gerçekçi atalet sönümlemesi: ilk 0.45 sn yavaşlayıp hafif sallanarak tam sayı yüzünde durur
+      const settle = Math.exp(-p * 5.2)
+      const rotY = Math.PI * 0.35 * settle * Math.cos(p * Math.PI * 3.2) + Math.sin(p * Math.PI * 2) * 0.14
+      const rotX = -0.62 + 0.35 * settle + Math.sin(p * Math.PI * 2) * 0.06
+      const rotZ = 0.14 * settle * Math.cos(p * Math.PI * 2.5)
+      ballSpinRef.current.rotation.set(rotX, rotY, rotZ)
 
       if (haloRef.current) {
         haloRef.current.visible = true
-        haloRef.current.scale.setScalar(1.25 + p * 0.55)
-        haloRef.current.material.opacity = Math.max(0, 0.48 * (1 - p))
+        haloRef.current.scale.setScalar(1.32 + p * 0.45)
+        haloRef.current.material.opacity = Math.max(0, 0.46 * (1 - p))
       }
       return
     }
 
-    // Faz 3 (1.85 -> 2.45s): Masa üstündeki tablaya süzülerek yerleşme
-    if (t < 2.45) {
-      const p = (t - 1.85) / 0.6
+    // Faz 3 (2.22 -> 2.9s): Tabladaki yuvasına kavisle iniş + gerçekçi hafif sekme
+    if (t < 2.9) {
+      const p = (t - 2.22) / 0.68
       const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2
       tmpVec.lerpVectors(showcasePos, anim.targetPos, ease)
-      tmpVec.y += Math.sin(p * Math.PI) * 0.65
+      // İlk kavis + iniş sonunda mikro sekme
+      const mainArc = p < 0.82 ? Math.sin((p / 0.82) * Math.PI) * 0.72 : 0
+      const bounce = p >= 0.82 ? Math.sin(((p - 0.82) / 0.18) * Math.PI) * 0.11 : 0
+      tmpVec.y += mainArc + bounce
       heroGroupRef.current.position.copy(tmpVec)
-      heroGroupRef.current.rotation.set(
-        THREE.MathUtils.lerp(1.18, 0.06, ease),
+
+      const s = THREE.MathUtils.lerp(2.55, 0.9, ease)
+      heroGroupRef.current.scale.setScalar(s)
+
+      // İnerken bir tam tur dönüp sayı madalyonu yukarı bakacak şekilde (-0.82) yuvasına oturur
+      ballSpinRef.current.rotation.set(
+        THREE.MathUtils.lerp(-0.62, -0.82, ease),
         THREE.MathUtils.lerp(0, Math.PI * 2, ease),
         0
       )
-      const s = THREE.MathUtils.lerp(2.2, 0.88, ease)
-      heroGroupRef.current.scale.setScalar(s)
 
       if (haloRef.current) haloRef.current.visible = false
       return
     }
 
-    // Animasyon bitti: taş tablaya oturdu
+    // Animasyon bitti: top yuvasına oturdu
     anim.active = false
     setFlyingNumber(null)
     setSettledCount(drawnNumbers.length)
   })
 
-  // Tablada gösterilecek yerleşik son taşlar (15+ taşta yeni taş ineceği son slotu önceden boşaltır)
+  // Tablada gösterilecek yerleşik son 15 top
   const settledWindow = useMemo(() => {
     const slice = drawnNumbers.slice(0, settledCount)
-    if (flyingNumber !== null && drawnNumbers.length > MAX_TRAY_STONES) {
-      return slice.slice(-(MAX_TRAY_STONES - 1))
+    if (flyingNumber !== null && drawnNumbers.length > MAX_TRAY_BALLS) {
+      return slice.slice(-(MAX_TRAY_BALLS - 1))
     }
-    return slice.slice(-MAX_TRAY_STONES)
+    return slice.slice(-MAX_TRAY_BALLS)
   }, [drawnNumbers, settledCount, flyingNumber])
 
   return (
     <group>
-      {/* Masa Üstü Ahşap & Bordo Çuha Taş Tablası */}
+      {/* Masa Üstü Ahşap, Bordo Çuha & Yuvalı Tombala Top Tablası */}
       <group position={trayPosition}>
         {/* Dış ceviz çerçeve */}
         <mesh position={[0, 0.055, 0]} castShadow receiveShadow>
-          <boxGeometry args={[2.98, 0.11, 1.86]} />
+          <boxGeometry args={[3.02, 0.11, 1.9]} />
           <meshStandardMaterial color="#3c1e10" roughness={0.46} metalness={0.08} />
         </mesh>
-        {/* Üst hafif pirinç iç çerçeve kenarları */}
-        <mesh position={[0, 0.114, -0.82]}>
-          <boxGeometry args={[2.76, 0.012, 0.032]} />
-          <meshStandardMaterial color="#d4a74e" roughness={0.28} metalness={0.85} />
+        {/* Üst pirinç iç çerçeve */}
+        <mesh position={[0, 0.114, -0.84]}>
+          <boxGeometry args={[2.8, 0.012, 0.032]} />
+          <meshStandardMaterial color="#d4a74e" roughness={0.26} metalness={0.86} />
         </mesh>
-        <mesh position={[0, 0.114, 0.82]}>
-          <boxGeometry args={[2.76, 0.012, 0.032]} />
-          <meshStandardMaterial color="#d4a74e" roughness={0.28} metalness={0.85} />
+        <mesh position={[0, 0.114, 0.84]}>
+          <boxGeometry args={[2.8, 0.012, 0.032]} />
+          <meshStandardMaterial color="#d4a74e" roughness={0.26} metalness={0.86} />
         </mesh>
-        <mesh position={[-1.365, 0.114, 0]}>
-          <boxGeometry args={[0.032, 0.012, 1.66]} />
-          <meshStandardMaterial color="#d4a74e" roughness={0.28} metalness={0.85} />
+        <mesh position={[-1.385, 0.114, 0]}>
+          <boxGeometry args={[0.032, 0.012, 1.7]} />
+          <meshStandardMaterial color="#d4a74e" roughness={0.26} metalness={0.86} />
         </mesh>
-        <mesh position={[1.365, 0.114, 0]}>
-          <boxGeometry args={[0.032, 0.012, 1.66]} />
-          <meshStandardMaterial color="#d4a74e" roughness={0.28} metalness={0.85} />
+        <mesh position={[1.385, 0.114, 0]}>
+          <boxGeometry args={[0.032, 0.012, 1.7]} />
+          <meshStandardMaterial color="#d4a74e" roughness={0.26} metalness={0.86} />
         </mesh>
         {/* İç bordo kadife/çuha zemin */}
         <mesh position={[0, 0.108, 0]} receiveShadow>
-          <boxGeometry args={[2.68, 0.02, 1.58]} />
+          <boxGeometry args={[2.72, 0.02, 1.62]} />
           <meshStandardMaterial map={trayFelt} roughness={0.88} metalness={0.02} />
         </mesh>
+        {/* 15 Top için oyuk çuha yuvaları ve ince pirinç halkalar */}
+        {trayCupOffsets.map(([cx, cz], idx) => (
+          <group key={`cup-${idx}`} position={[cx, 0.121, cz]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.165, 22]} />
+              <meshStandardMaterial color="#230709" roughness={0.95} />
+            </mesh>
+            <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.162, 0.185, 22]} />
+              <meshStandardMaterial color="#b88c3b" roughness={0.32} metalness={0.82} />
+            </mesh>
+          </group>
+        ))}
         {/* Pirinç köşe rozetleri */}
         {[
-          [-1.365, -0.82],
-          [1.365, -0.82],
-          [-1.365, 0.82],
-          [1.365, 0.82],
+          [-1.385, -0.84],
+          [1.385, -0.84],
+          [-1.385, 0.84],
+          [1.385, 0.84],
         ].map(([cx, cz], i) => (
           <mesh key={i} position={[cx, 0.122, cz]}>
             <cylinderGeometry args={[0.048, 0.048, 0.018, 16]} />
@@ -263,34 +300,39 @@ export function DrawnStoneShowcase({
         ))}
       </group>
 
-      {/* Tablaya Yerleşmiş Çekilen Taşlar */}
+      {/* Tablaya Yerleşmiş Gerçekçi 3D Numaralı Tombala Topları */}
       {settledWindow.map((num, idx) => {
         const pos = getTraySlotWorldPos(idx, trayPosition)
         const isLatest = num === currentNumber && !flyingNumber
         return (
           <group
-            key={`tray-stone-${num}`}
-            position={[pos.x, pos.y + (isLatest ? 0.02 : 0), pos.z]}
-            rotation={[0.06, ((num * 37) % 10 - 5) * 0.02, 0]}
+            key={`tray-ball-${num}`}
+            position={[pos.x, pos.y + (isLatest ? 0.025 : 0), pos.z]}
           >
-            <WoodenStoneMesh number={num} radius={0.21} height={0.078} />
+            <TombalaBallMesh
+              number={num}
+              radius={0.198}
+              rotation={[-0.82, ((num * 19) % 10 - 5) * 0.018, 0]}
+            />
             {isLatest && (
-              <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                <ringGeometry args={[0.22, 0.27, 28]} />
-                <meshBasicMaterial color="#f5c76b" transparent opacity={0.8} />
+              <mesh position={[0, -0.155, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.2, 0.245, 28]} />
+                <meshBasicMaterial color="#ffd570" transparent opacity={0.85} />
               </mesh>
             )}
           </group>
         )
       })}
 
-      {/* Yeni Çekilen ve Kameraya Uçan Hero 3D Tombala Taşı */}
+      {/* Yeni Çekilen, Döne Döne Kameraya Fırlayan 3D Tombala Topu */}
       {flyingNumber !== null && (
-        <group ref={heroGroupRef} position={[startPos.x, startPos.y, startPos.z]}>
-          <WoodenStoneMesh number={flyingNumber} radius={0.24} height={0.09} />
-          <mesh ref={haloRef} position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
-            <ringGeometry args={[0.26, 0.32, 32]} />
-            <meshBasicMaterial color="#ffd57a" transparent opacity={0.55} side={THREE.DoubleSide} />
+        <group ref={heroGroupRef} position={[chuteStartPos.x, chuteStartPos.y, chuteStartPos.z]}>
+          <group ref={ballSpinRef}>
+            <TombalaBallMesh number={flyingNumber} radius={0.22} />
+          </group>
+          <mesh ref={haloRef} position={[0, -0.1, -0.2]} rotation={[-0.62, 0, 0]} visible={false}>
+            <ringGeometry args={[0.24, 0.3, 36]} />
+            <meshBasicMaterial color="#ffd97d" transparent opacity={0.55} side={THREE.DoubleSide} />
           </mesh>
         </group>
       )}

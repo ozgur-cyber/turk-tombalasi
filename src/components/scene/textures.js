@@ -140,80 +140,116 @@ export function getCardboardBumpTexture() {
   return tex
 }
 
+export function getBallColorHex(num) {
+  if (num <= 18) return '#c82828' // Kırmızı (1-18)
+  if (num <= 36) return '#1c5fb8' // Mavi (19-36)
+  if (num <= 54) return '#1b7a4a' // Yeşil (37-54)
+  if (num <= 72) return '#d4860a' // Altın Sarı (55-72)
+  return '#7c248f' // Bordo/Mor (73-90)
+}
+
 /**
- * 1-90 arası ahşap tombala taşı yüz dokusu (cache'lenir)
+ * 1-90 arası gerçekçi 3D parlak Tombala Topu küre dokusu (equirectangular 512x256, cache'lenir).
+ * İki zıt yüzdeki (u=0.25 ve u=0.75) beyaz madalyonlarda net gerçek sayılar bulunur.
  */
-export function getStoneNumberTexture(num) {
+export function getTombalaBallTexture(num) {
   if (stoneTextureCache.has(num)) return stoneTextureCache.get(num)
 
-  const size = 256
+  const w = 512
+  const h = 256
   const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
+  canvas.width = w
+  canvas.height = h
   const ctx = canvas.getContext('2d')
 
-  const cx = size / 2
-  const cy = size / 2
+  const baseColor = getBallColorHex(num)
 
-  // Sıcak kayın/huş ahşap dairesel zemin
-  const grad = ctx.createRadialGradient(cx - 24, cy - 28, 12, cx, cy, size * 0.52)
-  grad.addColorStop(0, '#f7e5c5')
-  grad.addColorStop(0.72, '#e2be89')
-  grad.addColorStop(1, '#bd8e54')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, size, size)
+  // Parlak renkli top gövdesi (hafif kutup derinliğiyle)
+  const bodyGrad = ctx.createLinearGradient(0, 0, 0, h)
+  bodyGrad.addColorStop(0, '#1a0f0c')
+  bodyGrad.addColorStop(0.14, baseColor)
+  bodyGrad.addColorStop(0.5, baseColor)
+  bodyGrad.addColorStop(0.86, baseColor)
+  bodyGrad.addColorStop(1, '#1a0f0c')
+  ctx.fillStyle = bodyGrad
+  ctx.fillRect(0, 0, w, h)
 
-  // İnce ahşap damar çizgileri
-  ctx.save()
-  for (let i = 0; i < 24; i++) {
-    const y = (i / 24) * size
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.bezierCurveTo(size * 0.35, y + 6, size * 0.65, y - 6, size, y)
-    ctx.strokeStyle = 'rgba(130, 78, 32, 0.1)'
-    ctx.lineWidth = 2
-    ctx.stroke()
-  }
-  ctx.restore()
+  // Kutuplara yakın ince altın/krem yarış şeritleri (gerçek piyango/tombala topu hissi)
+  ctx.fillStyle = 'rgba(255, 245, 224, 0.88)'
+  ctx.fillRect(0, 26, w, 9)
+  ctx.fillRect(0, h - 35, w, 9)
 
-  // Klasik koyu kırmızı/kahve oyma dış çember + iç ışık halkası
-  ctx.beginPath()
-  ctx.arc(cx, cy, size * 0.445, 0, Math.PI * 2)
-  ctx.strokeStyle = 'rgba(255, 244, 220, 0.45)'
-  ctx.lineWidth = 4
-  ctx.stroke()
+  ctx.fillStyle = 'rgba(255, 214, 120, 0.55)'
+  ctx.fillRect(0, 38, w, 3)
+  ctx.fillRect(0, h - 41, w, 3)
 
-  ctx.beginPath()
-  ctx.arc(cx, cy, size * 0.415, 0, Math.PI * 2)
-  ctx.strokeStyle = '#7c2419'
-  ctx.lineWidth = 8
-  ctx.stroke()
-
-  ctx.beginPath()
-  ctx.arc(cx, cy, size * 0.368, 0, Math.PI * 2)
-  ctx.strokeStyle = 'rgba(124, 36, 25, 0.35)'
-  ctx.lineWidth = 2.5
-  ctx.stroke()
-
-  // Net okunaklı büyük sayı (hafif oyma gölgesiyle)
+  // Ekvatorda iki zıt yüz (u=0.25 -> +Z ön yüz, u=0.75 -> -Z arka yüz): UV dikişinden uzak, bozulmasız daire
+  const centers = [w * 0.25, w * 0.75]
+  const cy = h * 0.5
+  const medR = 66
   const str = String(num)
-  ctx.font = `800 ${str.length === 1 ? 128 : 112}px "Plus Jakarta Sans", system-ui, sans-serif`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = 'rgba(255, 246, 225, 0.5)'
-  ctx.fillText(str, cx + 1.5, cy + 5.5)
-  ctx.fillStyle = '#33120b'
-  ctx.fillText(str, cx, cy + 4)
+  const needsUnderline = [6, 9, 19, 61, 66, 68, 69, 89].includes(num)
 
-  // 6 ve 9 ters okuma karışıklığını önleyen klasik ahşap taş alt çizgisi
-  if ([6, 9, 19, 61, 66, 68, 69, 89].includes(num)) {
-    ctx.fillStyle = '#7c2419'
-    ctx.fillRect(cx - 32, cy + 56, 64, 7)
+  for (const cx of centers) {
+    // Dış ince altın halka
+    ctx.beginPath()
+    ctx.arc(cx, cy, medR + 7, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(255, 232, 178, 0.92)'
+    ctx.fill()
+
+    // Koyu gölge kontur
+    ctx.beginPath()
+    ctx.arc(cx, cy, medR + 2.5, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(20, 10, 6, 0.55)'
+    ctx.fill()
+
+    // Parlak krem-beyaz sayı madalyonu
+    const medGrad = ctx.createRadialGradient(cx - 14, cy - 16, 6, cx, cy, medR)
+    medGrad.addColorStop(0, '#ffffff')
+    medGrad.addColorStop(0.78, '#f8f2e4')
+    medGrad.addColorStop(1, '#dfd2b8')
+    ctx.beginPath()
+    ctx.arc(cx, cy, medR, 0, Math.PI * 2)
+    ctx.fillStyle = medGrad
+    ctx.fill()
+
+    // İç renkli ince çerçeve
+    ctx.beginPath()
+    ctx.arc(cx, cy, medR - 8, 0, Math.PI * 2)
+    ctx.strokeStyle = baseColor
+    ctx.lineWidth = 4
+    ctx.stroke()
+
+    // Gerçek net sayı
+    ctx.font = `800 ${str.length === 1 ? 82 : 70}px "Plus Jakarta Sans", system-ui, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#1b100b'
+    ctx.fillText(str, cx, cy + (needsUnderline ? -2 : 2))
+
+    // 6 ve 9 ters okuma karışıklığını önleyen alt çizgi
+    if (needsUnderline) {
+      ctx.fillStyle = baseColor
+      ctx.fillRect(cx - 24, cy + 34, 48, 6)
+    }
+  }
+
+  // Küçük yan süs noktaları (u=0.5 ve u=0/1 ekvatorda)
+  for (const sx of [0, w * 0.5, w]) {
+    ctx.beginPath()
+    ctx.arc(sx, cy, 13, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(255, 244, 218, 0.85)'
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(sx, cy, 7, 0, Math.PI * 2)
+    ctx.fillStyle = baseColor
+    ctx.fill()
   }
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
+  tex.anisotropy = 8
+  tex.needsUpdate = true
   stoneTextureCache.set(num, tex)
   return tex
 }

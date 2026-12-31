@@ -12,6 +12,8 @@ import {
   Pause,
   Dices,
   Shuffle,
+  LayoutGrid,
+  Wand2,
   Eye,
   EyeOff,
   RotateCcw,
@@ -27,10 +29,13 @@ export function GameHUD({
   progress,
   sfxEnabled,
   speechEnabled,
+  autoMarkEnabled,
   onToggleSfx,
   onToggleSpeech,
+  onToggleAutoMark,
   onOpenBoard,
   onOpenPlayers,
+  onOpenCardPicker,
   onCopyInvite,
   copiedType,
   onLeaveRoom,
@@ -62,7 +67,7 @@ export function GameHUD({
       {/* ÜST BÖLGE: Oda Kodu, Kontroller, Son Sayılar & Ödül Durumları */}
       <div className="px-3 pt-1 sm:px-5 space-y-2">
         {/* Üst Çubuk */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5">
           {/* Oda Kodu & Tek Tıkla Davet Paylaş */}
           <div className="pointer-events-auto flex items-center gap-1.5">
             <button
@@ -70,12 +75,12 @@ export function GameHUD({
               id="copy-invite-btn"
               onClick={onCopyInvite}
               title="Davet linkini kopyala"
-              className="glass-pill flex items-center gap-2 pl-3 pr-2.5 py-1.5 rounded-2xl hover:bg-amber-950/70 transition-colors cursor-pointer"
+              className="glass-pill flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-2xl hover:bg-amber-950/70 transition-colors cursor-pointer"
             >
               <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/80">
                 {room?.isDemo ? 'DEMO' : 'ODA'}
               </span>
-              <span className="text-sm font-extrabold tracking-[0.18em] text-amber-50">
+              <span className="text-sm font-extrabold tracking-[0.16em] text-amber-50">
                 {room?.code}
               </span>
               <span className="w-6 h-6 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-200">
@@ -88,8 +93,29 @@ export function GameHUD({
             </button>
           </div>
 
-          {/* Sağ Araç Çubuğu: Sesler, Sesli Okuma, Oyuncular, 1-90 Tablo, Çıkış */}
-          <div className="pointer-events-auto flex items-center gap-1.5">
+          {/* Sağ Araç Çubuğu: Oto Pul, Ses, Sesli Okuma, Oyuncular, 1-90 Tablo, Çıkış */}
+          <div className="pointer-events-auto flex items-center gap-1">
+            {player?.is_playing && (
+              <button
+                type="button"
+                id="toggle-automark-btn"
+                onClick={onToggleAutoMark}
+                title={
+                  autoMarkEnabled
+                    ? 'Otomatik Pul Açık: Unuttuğunuz sayıları 3 sn sonra kendisi kapatır'
+                    : 'Otomatik Pul Kapalı: Sadece kendiniz dokunarak kapatırsınız'
+                }
+                className={`glass-pill flex items-center gap-1 px-2 py-2 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                  autoMarkEnabled
+                    ? 'text-emerald-300 border-emerald-400/40 bg-emerald-950/50'
+                    : 'text-amber-100/40'
+                }`}
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline">Oto Pul</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleSfx}
@@ -108,21 +134,21 @@ export function GameHUD({
               onClick={onToggleSpeech}
               aria-label={speechEnabled ? 'Sesli okumayı kapat' : 'Sesli okumayı aç'}
               title={speechEnabled ? 'Türkçe Sesli Okuma: Açık' : 'Türkçe Sesli Okuma: Kapalı'}
-              className={`glass-pill flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`glass-pill flex items-center gap-1 p-2 sm:px-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 speechEnabled
                   ? 'text-amber-200 border-amber-400/35'
                   : 'text-amber-100/35'
               }`}
             >
               {speechEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-              <span className="hidden sm:inline">Sesli Okuma</span>
+              <span className="hidden md:inline">Sesli Okuma</span>
             </button>
 
             <button
               type="button"
               id="open-players-btn"
               onClick={onOpenPlayers}
-              className="glass-pill flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold text-amber-100 hover:bg-amber-950/70 cursor-pointer"
+              className="glass-pill flex items-center gap-1 px-2 py-2 rounded-xl text-xs font-bold text-amber-100 hover:bg-amber-950/70 cursor-pointer"
             >
               <Users className="w-4 h-4 text-amber-300" />
               <span>{players.length}</span>
@@ -133,7 +159,7 @@ export function GameHUD({
               id="open-board-btn"
               onClick={onOpenBoard}
               title="1-90 Çekiliş Tablosu"
-              className="glass-pill flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold text-amber-100 hover:bg-amber-950/70 cursor-pointer"
+              className="glass-pill flex items-center gap-1 p-2 sm:px-2.5 rounded-xl text-xs font-bold text-amber-100 hover:bg-amber-950/70 cursor-pointer"
             >
               <Grid3X3 className="w-4 h-4 text-amber-300" />
               <span className="hidden sm:inline">1–90</span>
@@ -208,9 +234,9 @@ export function GameHUD({
         </div>
       </div>
 
-      {/* BİLDİRİM TOAST (Hatalı işaretleme, erken çinko engelleme veya kopyalama bilgisi) */}
+      {/* BİLDİRİM TOAST */}
       {toast && (
-        <div className="fixed inset-x-0 bottom-40 sm:bottom-36 z-30 flex justify-center px-4 pointer-events-none">
+        <div className="fixed inset-x-0 bottom-44 sm:bottom-36 z-30 flex justify-center px-4 pointer-events-none">
           <div
             className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold shadow-xl border backdrop-blur-md animate-float-in ${
               toast.type === 'error'
@@ -227,7 +253,7 @@ export function GameHUD({
 
       {/* ALT BÖLGE: Oyuncu Kart İşlemleri + Yönetici Çekiliş Paneli */}
       <div className="px-3 pb-1 sm:px-5 space-y-2 max-w-2xl w-full mx-auto">
-        {/* Oyun başlamadan kart rengi & kart değiştirme şeridi */}
+        {/* Oyun başlamadan kart seçme, renk değiştirme & karıştırma şeridi */}
         {player?.is_playing && gameNotStarted && (
           <div className="pointer-events-auto flex items-center justify-center gap-2">
             <div className="glass-pill rounded-2xl px-2.5 py-1.5 flex items-center gap-2">
@@ -250,11 +276,20 @@ export function GameHUD({
               <span className="w-px h-4 bg-amber-200/20" />
               <button
                 type="button"
+                id="game-open-card-picker-btn"
+                onClick={onOpenCardPicker}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-[11px] font-bold text-amber-200 cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Kart Seç
+              </button>
+              <button
+                type="button"
                 onClick={onRegenerateCard}
-                className="flex items-center gap-1 text-[11px] font-semibold text-amber-200 hover:text-amber-50 cursor-pointer"
+                title="Rastgele yeni kart"
+                className="flex items-center gap-1 text-[11px] font-semibold text-amber-200/80 hover:text-amber-50 cursor-pointer"
               >
                 <Shuffle className="w-3.5 h-3.5" />
-                Yeni Kart
               </button>
             </div>
           </div>
@@ -263,21 +298,23 @@ export function GameHUD({
         {/* Oyuncu Çinko / Tombala İlan Butonları */}
         {player?.is_playing && !isFinished && (
           <div className="pointer-events-auto flex flex-col items-center gap-1.5">
-            {/* Kısa ipucu satırı */}
-            <div className="flex items-center gap-2 text-[11px] text-amber-100/80">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-amber-100/80">
               <span className="glass-pill px-2.5 py-0.5 rounded-full">
                 Pul: <strong className="text-amber-300">{progress?.totalMarked || 0}</strong>/15
               </span>
-              {progress?.totalMissed > 0 && (
+              {progress?.totalMissed > 0 ? (
                 <span className="px-2.5 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/45 text-amber-200 font-semibold">
-                  Kartınızda {progress.totalMissed} çekilmiş sayı bekliyor!
+                  {autoMarkEnabled
+                    ? `Kartınızda ${progress.totalMissed} sayı var (unutursanız otomatik kapanır)`
+                    : `Kartınızda ${progress.totalMissed} çekilmiş sayı bekliyor!`}
                 </span>
-              )}
-              {gameNotStarted && (
+              ) : gameNotStarted ? (
                 <span className="glass-pill px-2.5 py-0.5 rounded-full text-amber-200/80">
-                  Çekilen sayılara karttan dokunup pul dizin
+                  {autoMarkEnabled
+                    ? 'Oto Pul açık · Unutulan sayıları kendisi koyar'
+                    : 'Çekilen sayılara karttan dokunup pul dizin'}
                 </span>
-              )}
+              ) : null}
             </div>
 
             <div className="grid grid-cols-3 gap-2 w-full">

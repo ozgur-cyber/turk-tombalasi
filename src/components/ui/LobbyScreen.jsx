@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Crown, Users, Sparkles, Play, AlertCircle } from 'lucide-react'
-import { CARD_COLOR_LIST } from '../../lib/tombalaLogic'
+import { Crown, Users, Sparkles, Play, AlertCircle, LayoutGrid } from 'lucide-react'
+import { CARD_COLOR_LIST, generateTombalaCard } from '../../lib/tombalaLogic'
 import { isSupabaseConfigured } from '../../lib/supabase'
+import { MiniTombalaCard } from './MiniTombalaCard'
+import { CardPickerModal } from './CardPickerModal'
 
 export function LobbyScreen({
   initialRoomCode = '',
@@ -15,14 +17,16 @@ export function LobbyScreen({
   const [playerName, setPlayerName] = useState('')
   const [roomCode, setRoomCode] = useState(initialRoomCode)
   const [cardColor, setCardColor] = useState('red')
+  const [cardMatrix, setCardMatrix] = useState(() => generateTombalaCard())
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   const handleSubmit = (e) => {
     e.preventDefault()
     if (loading) return
     if (tab === 'create') {
-      onCreateRoom({ playerName, cardColor })
+      onCreateRoom({ playerName, cardColor, cardMatrix })
     } else {
-      onJoinRoom({ roomCode, playerName, cardColor })
+      onJoinRoom({ roomCode, playerName, cardColor, cardMatrix })
     }
   }
 
@@ -30,16 +34,16 @@ export function LobbyScreen({
     <div className="fixed inset-0 z-20 flex flex-col items-center justify-center p-4 safe-top safe-bottom overflow-y-auto">
       <div className="w-full max-w-md glass-walnut rounded-3xl p-5 sm:p-6 animate-float-in my-auto">
         {/* Başlık */}
-        <div className="text-center mb-5">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/25 text-amber-200 text-xs font-semibold tracking-wide mb-2.5">
+        <div className="text-center mb-4">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/25 text-amber-200 text-xs font-semibold tracking-wide mb-2">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
             YILBAŞI AİLE MASASI · 3D
           </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-amber-50">
             Türk Tombalası
           </h1>
-          <p className="text-xs sm:text-sm text-amber-100/70 mt-1.5">
-            Herkes kendi telefonundan bağlansın, 3 boyutlu ahşap masada yılbaşı coşkusu başlasın.
+          <p className="text-xs sm:text-sm text-amber-100/70 mt-1">
+            Herkes kendi telefonundan bağlansın, şanslı kartını seçip 3D masada oynasın.
           </p>
         </div>
 
@@ -74,7 +78,7 @@ export function LobbyScreen({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <label htmlFor="player-name-input" className="block text-xs font-semibold text-amber-200/80 mb-1.5">
               Oyuncu Adınız
@@ -87,7 +91,7 @@ export function LobbyScreen({
               placeholder="Örn: Anne, Baba, Deniz..."
               value={playerName}
               onChange={(e) => setPlayerName(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-black/40 border border-amber-200/20 text-amber-50 placeholder-amber-100/35 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 text-base"
+              className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-amber-200/20 text-amber-50 placeholder-amber-100/35 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 text-base"
             />
           </div>
 
@@ -105,17 +109,38 @@ export function LobbyScreen({
                 placeholder="Örn: 4827"
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 4))}
-                className="w-full px-4 py-3 rounded-xl bg-black/40 border border-amber-200/20 text-amber-50 placeholder-amber-100/35 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 text-center text-2xl font-extrabold tracking-[0.4em]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-amber-200/20 text-amber-50 placeholder-amber-100/35 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 text-center text-2xl font-extrabold tracking-[0.4em]"
               />
             </div>
           )}
 
-          {/* Kart Rengi Seçimi */}
+          {/* Kart Seçimi ve Önizlemesi */}
           <div>
-            <span className="block text-xs font-semibold text-amber-200/80 mb-2">
-              Tombala Kart Renginiz
-            </span>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-semibold text-amber-200/80">
+                Seçtiğiniz Tombala Kartı
+              </span>
+              <button
+                type="button"
+                id="lobby-open-card-picker-btn"
+                onClick={() => setPickerOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 text-[11px] font-bold cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Kartları Gör ve Seç
+              </button>
+            </div>
+
+            <MiniTombalaCard
+              cardMatrix={cardMatrix}
+              cardColor={cardColor}
+              cardNumber={1}
+              compact
+              onClick={() => setPickerOpen(true)}
+            />
+
+            {/* Hızlı Renk Seçimi */}
+            <div className="grid grid-cols-4 gap-1.5 mt-2">
               {CARD_COLOR_LIST.map((c) => {
                 const selected = cardColor === c.id
                 return (
@@ -123,14 +148,14 @@ export function LobbyScreen({
                     key={c.id}
                     type="button"
                     onClick={() => setCardColor(c.id)}
-                    className={`flex flex-col items-center gap-1.5 py-2 px-1 rounded-xl border transition-all cursor-pointer ${
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl border transition-all cursor-pointer ${
                       selected
-                        ? 'bg-amber-400/15 border-amber-400 scale-[1.03]'
+                        ? 'bg-amber-400/15 border-amber-400'
                         : 'bg-black/25 border-amber-100/10 hover:border-amber-200/30'
                     }`}
                   >
                     <span
-                      className="w-6 h-6 rounded-full border-2 border-amber-50/70 shadow-inner"
+                      className="w-3.5 h-3.5 rounded-full border border-amber-50/70"
                       style={{ backgroundColor: c.swatch }}
                     />
                     <span className="text-[11px] font-semibold text-amber-100/90">{c.label}</span>
@@ -161,17 +186,23 @@ export function LobbyScreen({
           </button>
         </form>
 
-        {/* Demo / Pratik Masası (Supabase .env yoksa veya tek cihazda denemek için) */}
-        <div className="mt-4 pt-4 border-t border-amber-200/10">
+        {/* Demo / Pratik Masası */}
+        <div className="mt-3.5 pt-3.5 border-t border-amber-200/10">
           {!isSupabaseConfigured && (
-            <p className="text-[11px] text-amber-200/65 text-center mb-2.5 leading-relaxed">
-              Çok oyunculu için <code className="text-amber-300">.env</code> dosyasına Supabase bilgilerinizi ekleyin. Hemen test etmek için:
+            <p className="text-[11px] text-amber-200/65 text-center mb-2 leading-relaxed">
+              Çok oyunculu için Supabase anahtarlarınızı ekleyin. Hemen 3D denemek için:
             </p>
           )}
           <button
             type="button"
             id="start-demo-btn"
-            onClick={() => onStartDemo({ playerName: playerName.trim() || 'Ev Sahibi', cardColor })}
+            onClick={() =>
+              onStartDemo({
+                playerName: playerName.trim() || 'Ev Sahibi',
+                cardColor,
+                cardMatrix,
+              })
+            }
             className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-sm font-semibold transition-all active:scale-[0.98] cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
@@ -179,6 +210,18 @@ export function LobbyScreen({
           </button>
         </div>
       </div>
+
+      {/* Lobide Kart Seçici Modalı */}
+      <CardPickerModal
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        currentMatrix={cardMatrix}
+        currentColor={cardColor}
+        onSelectCard={({ cardMatrix: pickedMatrix, cardColor: pickedColor }) => {
+          setCardMatrix(pickedMatrix)
+          setCardColor(pickedColor)
+        }}
+      />
     </div>
   )
 }

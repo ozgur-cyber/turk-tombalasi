@@ -5,7 +5,8 @@ import { GameHUD } from './components/ui/GameHUD'
 import { BoardModal } from './components/ui/BoardModal'
 import { PlayersDrawer } from './components/ui/PlayersDrawer'
 import { CelebrationOverlay } from './components/ui/CelebrationOverlay'
-import { evaluateCardProgress } from './lib/tombalaLogic'
+import { CardPickerModal } from './components/ui/CardPickerModal'
+import { evaluateCardProgress, getCardNumbers } from './lib/tombalaLogic'
 import { soundEngine } from './lib/soundEngine'
 import {
   claimMilestone,
@@ -43,8 +44,10 @@ export default function App() {
 
   const [sfxEnabled, setSfxEnabled] = useState(true)
   const [speechEnabled, setSpeechEnabled] = useState(true)
+  const [autoMarkEnabled, setAutoMarkEnabled] = useState(true)
   const [boardOpen, setBoardOpen] = useState(false)
   const [playersOpen, setPlayersOpen] = useState(false)
+  const [cardPickerOpen, setCardPickerOpen] = useState(false)
   const [copiedType, setCopiedType] = useState(null)
   const [toast, setToast] = useState(null)
 
@@ -59,12 +62,17 @@ export default function App() {
   const lastSeenEventIdRef = useRef(null)
   const toastTimerRef = useRef(null)
   const roomRef = useRef(room)
-  roomRef.current = room
+  const currentPlayerRef = useRef(null)
 
   const currentPlayer = useMemo(
     () => players.find((p) => p.id === playerId) || null,
     [players, playerId]
   )
+
+  useEffect(() => {
+    roomRef.current = room
+    currentPlayerRef.current = currentPlayer
+  }, [room, currentPlayer])
 
   const showToast = useCallback((message, type = 'info', duration = 2600) => {
     setToast({ message, type })
@@ -118,7 +126,6 @@ export default function App() {
     if (count > lastSeenDrawCountRef.current && room.current_number) {
       setDrawTrigger((c) => c + 1)
       soundEngine.playBallDraw()
-      // Küre sesi biter bitmez sayıyı Türkçe sesli oku
       const num = room.current_number
       setTimeout(() => soundEngine.speakNumber(num), 460)
     }
@@ -164,6 +171,56 @@ export default function App() {
     return () => clearInterval(timer)
   }, [room?.id, room?.auto_draw, room?.auto_draw_interval, room?.status, currentPlayer?.is_host, showToast])
 
+  // Unutulan çekilmiş sayıları otomatik olarak 3D karta yerleştirme (Oto Pul)
+  useEffect(() => {
+    if (!autoMarkEnabled || !room || !currentPlayer?.is_playing) return
+    if (room.status === 'finished') return
+
+    const drawn = room.drawn_numbers || []
+    if (drawn.length === 0) return
+
+    const drawnSet = new Set(drawn)
+    const markedSet = new Set(currentPlayer.marked_numbers || [])
+    const missedNumbers = getCardNumbers(currentPlayer.card_matrix).filter(
+      (n) => drawnSet.has(n) && !markedSet.has(n)
+    )
+
+    if (missedNumbers.length === 0) return
+
+    // Eğer sadece az önce çekilen son sayı unutulduysa oyuncuya dokunması için ~3.2 sn süre tanı;
+    // daha eski unutulmuş bir sayı varsa hemen (650ms) kapat.
+    const onlyLatestMissed =
+      missedNumbers.length === 1 && missedNumbers[0] === room.current_number
+    const delayMs = onlyLatestMissed ? 3200 : 650
+
+    const targetNum = missedNumbers[0]
+    const timer = setTimeout(async () => {
+      const latestRoom = roomRef.current
+      const latestPlayer = currentPlayerRef.current
+      if (!latestRoom || !latestPlayer || !latestPlayer.is_playing) return
+      if ((latestPlayer.marked_numbers || []).includes(targetNum)) return
+
+      const res = await markNumberOnCard(latestRoom, latestPlayer, targetNum)
+      if (res.ok) {
+        soundEngine.playChipDrop()
+        showToast(`Unutulan ${targetNum} otomatik olarak kapatıldı!`, 'info', 2000)
+      }
+    }, delayMs)
+
+    return () => clearTimeout(timer)
+  }, [
+    autoMarkEnabled,
+    room?.id,
+    room?.status,
+    room?.current_number,
+    room?.drawn_numbers?.length,
+    currentPlayer?.id,
+    currentPlayer?.is_playing,
+    currentPlayer?.marked_numbers?.length,
+    currentPlayer?.card_matrix,
+    showToast,
+  ])
+
   // Kart ilerlemesini ve tamamlanan satırları yalnızca çekilmiş sayılarla hesapla
   const cardProgress = useMemo(() => {
     if (!currentPlayer?.card_matrix) {
@@ -183,7 +240,7 @@ export default function App() {
       currentPlayer.marked_numbers,
       room?.drawn_numbers || []
     )
-  }, [currentPlayer?.card_matrix, currentPlayer?.marked_numbers, room?.drawn_numbers])
+  }, [currentPlayer, room?.drawn_numbers])
 
   const completedRowIndices = useMemo(
     () => cardProgress.rowStatuses.filter((r) => r.isComplete).map((r) => r.rowIndex),
@@ -191,12 +248,12 @@ export default function App() {
   )
 
   // Lobi aksiyonları
-  const handleCreateRoom = async ({ playerName, cardColor }) => {
+  const handleCreateRoom = async ({ playerName, cardColor, cardMatrix }) => {
     soundEngine.unlock()
     setLobbyError('')
     setLoading(true)
     try {
-      const res = await createRoom({ playerName, cardColor })
+      const res = await createRoom({ playerName, cardColor, cardMatrix })
       lastSeenDrawCountRef.current = 0
       lastSeenEventIdRef.current = null
       setRoom(res.room)
@@ -210,12 +267,12 @@ export default function App() {
     }
   }
 
-  const handleJoinRoom = async ({ roomCode, playerName, cardColor }) => {
+  const handleJoinRoom = async ({ roomCode, playerName, cardColor, cardMatrix }) => {
     soundEngine.unlock()
     setLobbyError('')
     setLoading(true)
     try {
-      const res = await joinRoom({ roomCode, playerName, cardColor })
+      const res = await joinRoom({ roomCode, playerName, cardColor, cardMatrix })
       lastSeenDrawCountRef.current = res.room.drawn_numbers?.length || 0
       lastSeenEventIdRef.current = res.room.last_event?.id || null
       setRoom(res.room)
@@ -229,10 +286,10 @@ export default function App() {
     }
   }
 
-  const handleStartDemo = ({ playerName, cardColor }) => {
+  const handleStartDemo = ({ playerName, cardColor, cardMatrix }) => {
     soundEngine.unlock()
     setLobbyError('')
-    const res = createDemoRoom({ playerName, cardColor })
+    const res = createDemoRoom({ playerName, cardColor, cardMatrix })
     lastSeenDrawCountRef.current = 0
     lastSeenEventIdRef.current = null
     setRoom(res.room)
@@ -249,6 +306,7 @@ export default function App() {
     setActiveCelebration(null)
     setBoardOpen(false)
     setPlayersOpen(false)
+    setCardPickerOpen(false)
     lastSeenDrawCountRef.current = 0
     lastSeenEventIdRef.current = null
   }
@@ -376,6 +434,13 @@ export default function App() {
     showToast('Yeni tombala kartınız dağıtıldı!', 'info', 1600)
   }
 
+  const handlePickCustomCard = async ({ cardMatrix, cardColor }) => {
+    if (!room || !currentPlayer) return
+    soundEngine.playChipDrop()
+    await updatePlayerCard(room, currentPlayer, { cardMatrix, cardColor })
+    showToast('Seçtiğiniz kart masaya yerleştirildi!', 'success', 1800)
+  }
+
   const handleClaimMilestone = async (claimType) => {
     if (!room || !currentPlayer) return
     soundEngine.unlock()
@@ -393,7 +458,7 @@ export default function App() {
     setActiveCelebration(null)
     lastSeenDrawCountRef.current = 0
     lastSeenEventIdRef.current = null
-    showToast('Yeni tur hazır! Tüm oyunculara taze kartlar dağıtıldı.', 'success')
+    showToast('Yeni tur hazır! Kart Seç ile kartınızı değiştirebilirsiniz.', 'success')
   }
 
   const handleToggleSfx = () => {
@@ -407,6 +472,18 @@ export default function App() {
     setSpeechEnabled(next)
     soundEngine.setSpeechEnabled(next)
     showToast(next ? 'Türkçe sesli okuma açıldı' : 'Sesli okuma kapatıldı', 'info', 1600)
+  }
+
+  const handleToggleAutoMark = () => {
+    const next = !autoMarkEnabled
+    setAutoMarkEnabled(next)
+    showToast(
+      next
+        ? 'Oto Pul açıldı: Unuttuğunuz sayıları kendisi kapatır.'
+        : 'Oto Pul kapatıldı: Sayıları kendiniz dokunarak kapatın.',
+      'info',
+      2200
+    )
   }
 
   const inGame = Boolean(room && currentPlayer)
@@ -449,10 +526,13 @@ export default function App() {
             progress={cardProgress}
             sfxEnabled={sfxEnabled}
             speechEnabled={speechEnabled}
+            autoMarkEnabled={autoMarkEnabled}
             onToggleSfx={handleToggleSfx}
             onToggleSpeech={handleToggleSpeech}
+            onToggleAutoMark={handleToggleAutoMark}
             onOpenBoard={() => setBoardOpen(true)}
             onOpenPlayers={() => setPlayersOpen(true)}
+            onOpenCardPicker={() => setCardPickerOpen(true)}
             onCopyInvite={handleCopyInvite}
             copiedType={copiedType}
             onLeaveRoom={handleLeaveRoom}
@@ -491,6 +571,14 @@ export default function App() {
             onCopyInvite={handleCopyInvite}
             onCopyCode={handleCopyCode}
             copiedType={copiedType}
+          />
+
+          <CardPickerModal
+            open={cardPickerOpen}
+            onClose={() => setCardPickerOpen(false)}
+            currentMatrix={currentPlayer?.card_matrix}
+            currentColor={currentPlayer?.card_color || 'red'}
+            onSelectCard={handlePickCustomCard}
           />
         </>
       )}

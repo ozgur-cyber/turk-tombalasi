@@ -57,7 +57,7 @@ function notifyDemoListeners() {
   demoState.listeners.forEach((cb) => cb(roomSnap, playersSnap))
 }
 
-export function createDemoRoom({ playerName, cardColor = 'red' }) {
+export function createDemoRoom({ playerName, cardColor = 'red', cardMatrix = null }) {
   const roomId = makeUuid()
   const hostId = makeUuid()
   const code = generateRoomCode()
@@ -69,7 +69,7 @@ export function createDemoRoom({ playerName, cardColor = 'red' }) {
     is_host: true,
     is_playing: true,
     card_color: cardColor,
-    card_matrix: generateTombalaCard(),
+    card_matrix: cardMatrix || generateTombalaCard(),
     marked_numbers: [],
     has_first_cinko: false,
     has_second_cinko: false,
@@ -197,7 +197,7 @@ function advanceDemoBots(drawnNum) {
 // SUPABASE REALTIME + DEMO BİRLEŞİK SERVİS API'Sİ
 // ============================================================================
 
-export async function createRoom({ playerName, cardColor = 'red' }) {
+export async function createRoom({ playerName, cardColor = 'red', cardMatrix = null }) {
   if (!isSupabaseConfigured || !supabase) {
     throw new Error(
       'Supabase bağlantı bilgileri (.env) henüz tanımlı değil. Demo Masası ile hemen deneyebilir veya .env dosyasını ekleyebilirsiniz.'
@@ -248,7 +248,7 @@ export async function createRoom({ playerName, cardColor = 'red' }) {
       is_host: true,
       is_playing: true,
       card_color: cardColor,
-      card_matrix: generateTombalaCard(),
+      card_matrix: cardMatrix || generateTombalaCard(),
       marked_numbers: [],
     })
     .select()
@@ -267,7 +267,7 @@ export async function createRoom({ playerName, cardColor = 'red' }) {
   }
 }
 
-export async function joinRoom({ roomCode, playerName, cardColor = 'blue' }) {
+export async function joinRoom({ roomCode, playerName, cardColor = 'blue', cardMatrix = null }) {
   if (!isSupabaseConfigured || !supabase) {
     throw new Error(
       'Çok oyunculu odaya katılmak için Supabase .env ayarları gerekli. Şimdilik Demo Masası açabilirsiniz.'
@@ -305,7 +305,7 @@ export async function joinRoom({ roomCode, playerName, cardColor = 'blue' }) {
       is_host: false,
       is_playing: true,
       card_color: cardColor,
-      card_matrix: generateTombalaCard(),
+      card_matrix: cardMatrix || generateTombalaCard(),
       marked_numbers: [],
     })
     .select()
@@ -497,13 +497,22 @@ export async function toggleHostPlaying(room, player, isPlaying) {
   if (error) throw new Error(error.message)
 }
 
-export async function updatePlayerCard(room, player, { cardColor, regenerate = false }) {
+export async function updatePlayerCard(
+  room,
+  player,
+  { cardColor, cardMatrix = null, regenerate = false }
+) {
   if (!player) return
   const updates = {}
   if (cardColor) updates.card_color = cardColor
-  if (regenerate && (room?.drawn_numbers?.length || 0) === 0) {
-    updates.card_matrix = generateTombalaCard()
-    updates.marked_numbers = []
+  if ((room?.drawn_numbers?.length || 0) === 0) {
+    if (cardMatrix) {
+      updates.card_matrix = cardMatrix
+      updates.marked_numbers = []
+    } else if (regenerate) {
+      updates.card_matrix = generateTombalaCard()
+      updates.marked_numbers = []
+    }
   }
 
   if (room?.isDemo) {
